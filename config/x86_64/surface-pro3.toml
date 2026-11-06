@@ -9,3 +9,9 @@ filesystem_size = 2048
 
 [packages]
 base = "local"
+
+# OpenGL (software llvmpipe for now) and demos to measure it
+mesa = {}
+mesa-glu = {}
+gears = {}
+osdemo = {}
