@@ -8,11 +8,12 @@ lives only at `github.com/OxAIde-OS/redox` and `.../redox-base`
 ## Build
 
 ```sh
-# .config (already committed values shown)
-CONFIG_NAME=x86_64/surface-pro3
+# .config (not committed; it is gitignored)
+CONFIG_NAME=surface-pro3
 REPO_BINARY=1          # prebuilt packages for everything except base
 FSTOOLS_IN_PODMAN=1    # host is immutable Fedora: no rustc/patch on host
-FSTOOLS_NO_MOUNT=1     # no FUSE inside the container
+FSTOOLS_NO_MOUNT=1     # don't FUSE-mount inside the container
+CI=1                   # disable the cookbook TUI (panics without a real tty)
 make all               # -> build/x86_64/surface-pro3/harddrive.img
 ```
 
