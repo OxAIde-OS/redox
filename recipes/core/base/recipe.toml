@@ -2,7 +2,8 @@
 description = "Essential system components and drivers for Redox"
 
 [source]
-git = "https://gitlab.redox-os.org/redox-os/base.git"
+git = "https://github.com/OxAIde-OS/base.git"
+branch = "surface-pro3"
 
 [build]
 template = "custom"

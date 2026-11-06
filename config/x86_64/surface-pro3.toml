@@ -1,0 +1,11 @@
+# Microsoft Surface Pro 3 (Haswell i3/i5/i7, Lynx Point-LP, N-Trig touch, Type Cover 3)
+# Everything is pulled from the binary repo except `base` (drivers), which is
+# built from the locally patched source in recipes/core/base/source.
+
+include = ["../desktop.toml"]
+
+[general]
+filesystem_size = 2048
+
+[packages]
+base = "local"
