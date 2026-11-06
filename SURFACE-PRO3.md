@@ -27,8 +27,26 @@ make cr.base && rm -f build/x86_64/surface-pro3/repo.tag && make all
 The patched drivers are in `recipes/core/base/source` (rule `local` in the
 config), a checkout of `user/redox-base` branch `surface-pro3`.
 
-Boot: in the SP3 UEFI (hold Vol+ while powering on) disable Secure Boot, then
-write the image to a USB stick and boot it with Vol- held.
+Boot (**use the live ISO, not `harddrive.img`**):
+
+```sh
+make live    # -> build/x86_64/surface-pro3/redox-live.iso (1 GiB)
+```
+
+* Redox can't read USB storage at runtime: `usbscsid` is disabled in
+  `xhcid/drivers.toml` ("causes XHCI errors"). The bootloader reads the
+  stick through UEFI and copies the whole image into RAM ("live mode"), so
+  nothing needs USB storage after that. A plain `harddrive.img` on a stick
+  would boot the bootloader and then fail to mount root.
+* Live mode needs one contiguous RAM block the size of the image below
+  8 GiB. A 2 GiB image made the bootloader panic with 4 GB of RAM
+  (`SETUP PANIC ... src/os/uefi/mod.rs:56`), so `filesystem_size` is 1024
+  (505 MiB used). Tested in QEMU: q35, 4 GB, the ISO as a USB stick on xHCI.
+* The microSD slot isn't an option: it's a USB-attached Realtek reader, and
+  the SP3 firmware lists only USB and SSD as boot devices.
+* In the SP3 UEFI (hold Vol+ while powering on) disable Secure Boot. Write
+  the ISO to a USB stick (`dd` or any image writer) and boot it with Vol-
+  held.
 
 ## Hardware status
 

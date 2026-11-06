@@ -5,7 +5,7 @@
 include = ["../desktop.toml"]
 
 [general]
-filesystem_size = 2048
+filesystem_size = 1024
 
 [packages]
 base = "local"
