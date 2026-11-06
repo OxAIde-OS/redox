@@ -17,6 +17,13 @@ CI=1                   # disable the cookbook TUI (panics without a real tty)
 make all               # -> build/x86_64/surface-pro3/harddrive.img
 ```
 
+After editing driver source, force a rebuild of base. `make all` alone won't
+notice the change:
+
+```sh
+make cr.base && rm -f build/x86_64/surface-pro3/repo.tag && make all
+```
+
 The patched drivers are in `recipes/core/base/source` (rule `local` in the
 config), a checkout of `user/redox-base` branch `surface-pro3`.
 
@@ -36,6 +43,7 @@ write the image to a USB stick and boot it with Vol- held.
 | GPU | Haswell HD 4200/4400/5000 (`8086:0A1E`/`0A16`/`0A26`) | ihdgd is Kaby Lake+ only; vesad uses the UEFI GOP framebuffer | Unchanged: 2160x1440 GOP framebuffer, no mode switching, no 3D (no Intel 3D on Redox at all) |
 | WiFi | Marvell Avastar 88W8897 PCIe `11AB:2B38` | No WiFi drivers and no 802.11 stack | Not done; see below |
 | Storage | M.2 SATA SSD (AHCI) | ahcid | OK |
+| Wired Ethernet | USB 3.0 ASIX AX88179 adapters, incl. Microsoft Surface Ethernet `045E:07C6` | None (no USB NIC drivers) | **New driver `axged`**, ported from FreeBSD `if_axge` (BSD-2). Not yet tested on hardware |
 
 ## What's still missing
 
@@ -46,11 +54,19 @@ write the image to a USB stick and boot it with Vol- held.
   only the 88W8363 family. OpenBSD and NetBSD don't have one either. The only
   driver is Linux `mwifiex`, which is GPL, so it can't be used as a reference
   under this project's rules.
-* Realistic path to networking: a USB Ethernet adapter. The Microsoft Surface
-  USB 3.0 Gigabit Ethernet adapter is an ASIX AX88179. FreeBSD
-  `sys/dev/usb/net/if_axge.c` (BSD-2-Clause) is a small, clean starting point,
-  but Redox would first need a USB-network glue layer (`driver-network` on top
-  of xhcid).
+* Networking instead comes from a USB Ethernet adapter through `axged`.
+
+### USB Ethernet (`axged`)
+* Supported IDs: ASIX `0B95:1790` (AX88179/179A), `0B95:178A` (AX88178A),
+  Microsoft `045E:07C6`, Belkin `050D:0128`, D-Link `2001:4A00`, Lenovo
+  `17EF:304B`, Sitecom `0DF6:0072`.
+* Other "ASIX" chips are different hardware: AX88772 (USB 2.0, FreeBSD
+  `if_axe`) and Realtek RTL8152/8153 (FreeBSD `if_ure`) need their own drivers.
+* netstack only picks an adapter at boot (it now waits up to 10 s for one).
+  Plug the adapter in before booting; hotplug after boot isn't handled yet.
+* Not tested on real hardware yet. The parts most likely to need fixing are
+  the TX zero-length-packet workaround (`framing::build_tx`) and the bulk-in
+  buffer size (`RX_BUF_SIZE`).
 
 ### GPU modesetting
 * Porting Haswell display to ihdgd (DDI, LCPLL/WRPLL, HSW power well) is
@@ -76,3 +92,4 @@ Check the driver logs (the logd daemon; exact path depends on the image) for:
 * `usb/host ... Intel xHCI 9C31: port routing USB2 ... -> ...`
 * `input ... digitizer detected: N absolute fields, M contact fields`
 * `audio/pci ... Best pin: ...` from the `0000:00:1b.0_ihda` instance
+* `net/usb ... MAC xx:xx:..., bulk in N out M` then `link up: Mbps1000 full duplex`
