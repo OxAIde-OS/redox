@@ -262,7 +262,69 @@ fn mutex_contention(secs: u64, threads: usize) {
     );
 }
 
+/// Timed waits on an otherwise idle system. `threads` threads each repeat a
+/// timed wait of `dur` for `secs` seconds and record how late it returned.
+fn timed_wait_check(kind: &str, dur: Duration, secs: u64, threads: usize) {
+    let mut handles = Vec::new();
+    for _ in 0..threads {
+        let kind = kind.to_string();
+        handles.push(thread::spawn(move || {
+            let deadline = Instant::now() + Duration::from_secs(secs);
+            let (mut n, mut worst, mut late100, mut late1s) = (0u64, Duration::ZERO, 0u64, 0u64);
+            while Instant::now() < deadline {
+                let t = Instant::now();
+                match kind.as_str() {
+                    "sleep" => thread::sleep(dur),
+                    _ => thread::park_timeout(dur),
+                }
+                let over = t.elapsed().saturating_sub(dur);
+                n += 1;
+                worst = worst.max(over);
+                if over > Duration::from_millis(100) {
+                    late100 += 1;
+                }
+                if over > Duration::from_secs(1) {
+                    late1s += 1;
+                }
+            }
+            (n, worst, late100, late1s)
+        }));
+    }
+    let (mut n, mut worst, mut l100, mut l1s) = (0, Duration::ZERO, 0, 0);
+    for h in handles {
+        let (a, b, c, d) = h.join().unwrap();
+        n += a;
+        worst = worst.max(b);
+        l100 += c;
+        l1s += d;
+    }
+    println!(
+        "RESULT timer {kind} {:?} threads {threads}: waits {n} worst_overshoot {:?} late>100ms {l100} late>1s {l1s}",
+        dur, worst
+    );
+}
+
+fn timers(secs: u64) {
+    for &(kind, ms, threads) in &[
+        ("sleep", 1, 1),
+        ("sleep", 10, 1),
+        ("sleep", 100, 1),
+        ("sleep", 1, 4),
+        ("park_timeout", 1, 1),
+        ("park_timeout", 10, 1),
+        ("park_timeout", 1, 4),
+    ] {
+        timed_wait_check(kind, Duration::from_millis(ms), secs, threads);
+    }
+    println!("RESULT done");
+}
+
 fn main() {
+    if env::args().nth(1).as_deref() == Some("timers") {
+        let secs = env::args().nth(2).and_then(|a| a.parse().ok()).unwrap_or(15);
+        timers(secs);
+        return;
+    }
     let mut args = env::args().skip(1);
     let secs: u64 = args.next().and_then(|a| a.parse().ok()).unwrap_or(20);
     let pairs: usize = args.next().and_then(|a| a.parse().ok()).unwrap_or(4);

@@ -3,6 +3,7 @@ description = "Redox POSIX/C Standard Library"
 
 [source]
 git = "https://gitlab.redox-os.org/redox-os/relibc.git"
+patches = ["timespec-subtract.patch"]
 
 [build]
 template = "custom"

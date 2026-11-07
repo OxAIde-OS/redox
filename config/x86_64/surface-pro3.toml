@@ -9,6 +9,8 @@ filesystem_size = 1024
 
 [packages]
 base = "local"
+# Patched: timespec::subtract borrow bug made timed waits ~2 s late
+relibc = "source"
 
 # OpenGL (software llvmpipe for now) and demos to measure it
 mesa = {}
