@@ -33,11 +33,11 @@ Boot (**use the live ISO, not `harddrive.img`**):
 make live    # -> build/x86_64/surface-pro3/redox-live.iso (1 GiB)
 ```
 
-* Redox can't read USB storage at runtime: `usbscsid` is disabled in
-  `xhcid/drivers.toml` ("causes XHCI errors"). The bootloader reads the
-  stick through UEFI and copies the whole image into RAM ("live mode"), so
-  nothing needs USB storage after that. A plain `harddrive.img` on a stick
-  would boot the bootloader and then fail to mount root.
+* Root on USB still needs live mode: `usbscsid` now works (see below) but
+  isn't in the initfs, so the root filesystem can't be mounted from a USB
+  stick. The bootloader reads the stick through UEFI and copies the whole
+  image into RAM ("live mode"). A plain `harddrive.img` on a stick boots the
+  bootloader and then fails to mount root.
 * Live mode needs one contiguous RAM block the size of the image below
   8 GiB. A 2 GiB image made the bootloader panic with 4 GB of RAM
   (`SETUP PANIC ... src/os/uefi/mod.rs:56`), so `filesystem_size` is 1024
@@ -61,7 +61,40 @@ make live    # -> build/x86_64/surface-pro3/redox-live.iso (1 GiB)
 | GPU | Haswell HD 4200/4400/5000 (`8086:0A1E`/`0A16`/`0A26`) | ihdgd is Kaby Lake+ only; vesad uses the UEFI GOP framebuffer | Unchanged: 2160x1440 GOP framebuffer, no mode switching, no 3D (no Intel 3D on Redox at all) |
 | WiFi | Marvell Avastar 88W8897 PCIe `11AB:2B38` | No WiFi drivers and no 802.11 stack | Not done; see below |
 | Storage | M.2 SATA SSD (AHCI) | ahcid | OK |
-| Wired Ethernet | USB 3.0 ASIX AX88179 adapters, incl. Microsoft Surface Ethernet `045E:07C6` | None (no USB NIC drivers) | **New driver `axged`**, ported from FreeBSD `if_axge` (BSD-2). Not yet tested on hardware |
+| Wired Ethernet | USB 3.0 ASIX AX88179 adapters, incl. Microsoft Surface Ethernet `045E:07C6` | None (no USB NIC drivers) | **New driver `axged`** (from FreeBSD `if_axge`). Tested with a real AX88179 passed into QEMU: link 1000FD in ~2.5 s, DHCP, HTTP to the LAN router, 3/3 boots |
+| USB storage | USB mass storage (BOT/SCSI) | `usbscsid` disabled upstream | **Fixed and re-enabled.** Real SanDisk Ultra Fit via QEMU passthrough: read ~2.9 MB/s, write ~2.3 MB/s, data verified by sha256 |
+
+## Bugs found and fixed on the way
+
+| Where | Bug | Effect |
+|---|---|---|
+| xhcid | Single request loop; endpoint reads block until the device answers | An idle keyboard read stalled every other USB driver |
+| xhcid | `futures::executor::block_on` parking | Request threads sometimes never resumed after a completion |
+| xhcid | Event TRB matching accepted any address >= first for wrapped ranges | Transfers stole other endpoints'/devices' completions; both hung |
+| xhcid | Stale waiters, re-registration per poll | Completions captured by dead waiters after ring wrap |
+| xhcid | `CHashMap` guards held across awaits / blocking reads | Deadlocks between request threads and the IRQ reactor |
+| usbscsid | `Daemon::new` without init | Panicked at startup |
+| usbscsid | WRITE(16) LBA/length not big-endian | Every USB storage write rejected |
+| relibc | `timespec::subtract` borrow wrong | Timed waits crossing a second boundary ~2 s late (Condvar/park_timeout, POSIX timers) |
+| OpenSSH | chroot/setgroups/setitimer unsupported, duplicate fds in `ppoll` | sshd couldn't accept a login |
+
+Open items:
+* **Timed sleeps in idle daemons:** `axged` once hung in a `thread::sleep`
+  loop while idle; not reproduced by `futex-stress timers`. Avoided by not
+  sleeping in hot paths. Base daemons are statically linked against the
+  prebuilt relibc until the toolchain sysroot is rebuilt with the fix.
+* **Scheme listing:** schemes registered after a login/sshd session started
+  don't show in `ls /scheme` there (open by full path works), and the bash
+  glob `/scheme/*` returns nothing.
+* **USB storage speed:** ~2-3 MB/s, limited by xhcid's request path and
+  1-5 ms polling naps.
+
+## Writing a bootable stick without root
+
+Your user can't write `/dev/sdX`, but Redox can now write USB storage:
+attach the ISO to a Redox VM as a second read-only NVMe disk, pass the
+stick through with `-device usb-host,...`, and `dd` from
+`/scheme/disk.pci-...-nvme/1` to `/scheme/disk.usb-...-scsi/0` as root.
 
 ## What's still missing
 
@@ -74,7 +107,7 @@ make live    # -> build/x86_64/surface-pro3/redox-live.iso (1 GiB)
   under this project's rules.
 * Networking instead comes from a USB Ethernet adapter through `axged`.
 
-### USB Ethernet (`axged`)
+### USB Ethernet (`axged`) notes
 * Supported IDs: ASIX `0B95:1790` (AX88179/179A), `0B95:178A` (AX88178A),
   Microsoft `045E:07C6`, Belkin `050D:0128`, D-Link `2001:4A00`, Lenovo
   `17EF:304B`, Sitecom `0DF6:0072`.
