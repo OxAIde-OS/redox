@@ -114,3 +114,42 @@ args = ["-D", "-e"]
 type = "oneshot_async"
 """
 
+# Show the DHCP-assigned address on the console so you know where to ssh.
+[[files]]
+path = "/usr/lib/show-ip.sh"
+mode = 0o755
+data = """
+#!/usr/bin/env bash
+for i in $(seq 1 45); do
+    addr=$(cat /scheme/netcfg/ifaces/eth0/addr/list 2>/dev/null | head -1)
+    case "$addr" in
+        ""|10.0.2.15*) sleep 2 ;;
+        *)
+            ip=${addr%%/*}
+            echo
+            echo "######################################################"
+            echo "# Network up: $addr"
+            echo "# Connect with:  ssh user@$ip"
+            echo "######################################################"
+            exit 0
+            ;;
+    esac
+done
+echo "show-ip: no DHCP address after 90 s (cable? adapter?)"
+"""
+
+[[files]]
+path = "/usr/lib/init.d/30_show_ip.service"
+data = """
+[unit]
+description = "Print the DHCP address"
+requires_weak = [
+    "10_net.target",
+]
+
+[service]
+cmd = "bash"
+args = ["/usr/lib/show-ip.sh"]
+type = "oneshot_async"
+"""
+
