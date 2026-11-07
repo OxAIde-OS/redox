@@ -16,6 +16,9 @@ mesa-glu = {}
 gears = {}
 osdemo = {}
 
+# Lost-wakeup stress test for futex-based std primitives (see executor.rs in xhcid)
+futex-stress = "source"
+
 # SSH server for remote access and log collection (key-only login).
 openssh = "source"
 

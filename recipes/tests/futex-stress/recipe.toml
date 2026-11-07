@@ -1,0 +1,8 @@
+[package]
+description = "Stress test for thread parking, Condvar and Mutex wakeups (futex)"
+
+[source]
+path = "recipes/tests/futex-stress/project"
+
+[build]
+template = "cargo"
