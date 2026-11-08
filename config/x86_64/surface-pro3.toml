@@ -53,6 +53,14 @@ LoginGraceTime 60
 # Fixed uid below 1000 so `user` keeps uid 1000. Its home must NOT be
 # /var/empty: the installer creates users after files and chowns each home
 # to its user, but sshd requires /var/empty to be root-owned.
+# bash as root's shell, for SSH sessions and scripts. (The SSH hangs that
+# first looked shell-related were relibc's poll queue shared across fork.)
+[users.root]
+password = "password"
+uid = 0
+gid = 0
+shell = "/usr/bin/bash"
+
 [users.sshd]
 password = ""
 uid = 74
@@ -270,4 +278,18 @@ type = "oneshot_async"
 [[files]]
 path = "/usr/lib/init.d/20_orbital"
 data = """
+"""
+
+# Extra login consoles (Win+F3, Win+F4) so one hung shell doesn't lock out
+# the keyboard. VT 3 is free while orbital is disabled.
+[[files]]
+path = "/usr/lib/init.d/31_extra_consoles.target"
+data = """
+[unit]
+description = "Extra login consoles"
+requires_weak = [
+    "30_console.target",
+    "getty@3.service",
+    "getty@4.service",
+]
 """
