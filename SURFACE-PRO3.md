@@ -50,6 +50,12 @@ make live    # -> build/x86_64/surface-pro3/redox-live.iso (1 GiB)
 
 ## Hardware status
 
+**On the real SP3 (2026-11-08), booted from a USB stick behind a USB 3 hub:**
+Type Cover keyboard and touchpad, an external USB keyboard and mouse behind
+the hub, the AX88179 behind the hub (DHCP, SSH as root and user) all work.
+Audio (ihdad) is disabled at boot pending debugging; touch screen, Wi-Fi and
+GPU acceleration not done.
+
 | Component | Hardware (IDs) | Upstream Redox | This fork |
 |---|---|---|---|
 | USB host | Intel Lynx Point-LP xHCI `8086:9C31` | xhcid works, but no EHCI→xHCI port routing | **Patched:** ports routed to xHCI (from FreeBSD `xhci_pci.c`) |
@@ -75,6 +81,19 @@ make live    # -> build/x86_64/surface-pro3/redox-live.iso (1 GiB)
 | xhcid | `CHashMap` guards held across awaits / blocking reads | Deadlocks between request threads and the IRQ reactor |
 | usbscsid | `Daemon::new` without init | Panicked at startup |
 | usbscsid | WRITE(16) LBA/length not big-endian | Every USB storage write rejected |
+| xhcid | No BIOS→OS handoff (USBLEGSUP) | Firmware SMM kept running the xHC; SP3 froze right after xhcid started |
+| xhcid | Controller interrupts enabled in polling mode | Unacknowledged INTx on IRQ 9 (shared with ACPI SCI) |
+| xhcid | `ports` lock held across descriptor fetch | Port-change event deadlocked the reactor; all USB stopped ~1 s into boot |
+| xhcid | Hub child: parent-hub (TT) fields always set, speed from root port | Address Device for a SuperSpeed device behind a SuperSpeed hub never completed; command ring stalled |
+| xhcid | No command timeout / abort | One stuck command blocked every later command |
+| xhcid | STALLed control request left EP0 halted | Every later control request on the device hung (SET_IDLE, SET_INTERFACE) |
+| xhcid | `port_states` accessed under a `handles` guard; maps resizing | Every new open hung behind one slow access |
+| usbhubd / driver_interface | Port handles opened eagerly | usbhubd panicked on any hub with an empty port |
+| kernel | Timed waits (`nanosleep`, park_timeout) on xhcid workers sometimes never woke (still open) | Worked around: xhcid waits on per-thread pipes |
+| kernel | Expired timers dropped when the context lock was busy | Sleeps that never end |
+| kernel | Duplicate HPET tables (SP3 firmware) rejected | HPET unused |
+| relibc | `poll()` event queue cached across `fork()` | Parent and child stole each other's events; sshd sessions hung |
+| procmgr | Exit SIGCHLD permission-checked | Children of another uid couldn't notify their parent |
 | relibc | `timespec::subtract` borrow wrong | Timed waits crossing a second boundary ~2 s late (Condvar/park_timeout, POSIX timers) |
 | OpenSSH | chroot/setgroups/setitimer unsupported, duplicate fds in `ppoll` | sshd couldn't accept a login |
 
