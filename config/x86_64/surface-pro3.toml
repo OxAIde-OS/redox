@@ -34,7 +34,8 @@ AddressFamily inet
 HostKey /etc/ssh/ssh_host_ed25519_key
 HostKey /etc/ssh/ssh_host_ecdsa_key
 HostKey /etc/ssh/ssh_host_rsa_key
-PermitRootLogin no
+# Root by key only, for driver bring-up (probing needs root).
+PermitRootLogin prohibit-password
 PubkeyAuthentication yes
 AuthorizedKeysFile .ssh/authorized_keys
 PasswordAuthentication no
@@ -152,4 +153,53 @@ cmd = "bash"
 args = ["/usr/lib/show-ip.sh"]
 type = "oneshot_async"
 """
+
+# ---- SP3 bring-up: only auto-start drivers known to work ----------------
+# Files in /etc/pcid.d override /usr/lib/pcid.d by name; an override with no
+# [[drivers]] entries disables that driver at boot. Probe it later from ssh
+# with /usr/lib/probe-audio.sh (re-runs pcid-spawner, which only picks up
+# devices that have no driver yet).
+[[files]]
+path = "/etc/pcid.d/ihdad.toml"
+data = """
+# ihdad disabled at boot for Surface Pro 3 bring-up (codec init hangs on the
+# ALC288). Start it by hand: /usr/lib/probe-audio.sh
+"""
+
+[[files]]
+path = "/usr/lib/probe-audio.sh"
+mode = 0o755
+data = """
+#!/usr/bin/env bash
+# Run as root over ssh: starts ihdad on the HDA controllers by hand; its log
+# streams to this terminal. Re-disables auto-start afterwards.
+set -u
+# The driver keeps running and would hold this ssh session open, so its
+# output goes to a log file instead: watch it with  tail -f /tmp/probe-audio.log
+mv /etc/pcid.d/ihdad.toml /tmp/ihdad.toml.disabled 2>/dev/null
+pcid-spawner < /dev/null > /tmp/probe-audio.log 2>&1 &
+sleep "${1:-5}"
+mv /tmp/ihdad.toml.disabled /etc/pcid.d/ihdad.toml 2>/dev/null
+cat /tmp/probe-audio.log
+echo "probe-audio: ihdad keeps running; follow it with: tail -f /tmp/probe-audio.log"
+"""
+
+[[files]]
+path = "/home/root/.ssh"
+data = ""
+directory = true
+mode = 0o700
+postinstall = true
+uid = 0
+gid = 0
+
+[[files]]
+path = "/home/root/.ssh/authorized_keys"
+data = """
+ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAII8f4jy4Hydb82aU7oVQ73A5aCZ0FO5P6J65VjXe7r5e user@bazzite
+"""
+mode = 0o600
+postinstall = true
+uid = 0
+gid = 0
 
