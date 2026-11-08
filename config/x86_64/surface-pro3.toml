@@ -203,3 +203,41 @@ postinstall = true
 uid = 0
 gid = 0
 
+# Boot watchdog: prints the process list to the console every 15 s for the
+# first 2 minutes, so a photo shows which services are up or stuck.
+[[files]]
+path = "/usr/lib/bootwatch.sh"
+mode = 0o755
+data = """
+#!/usr/bin/env bash
+for i in 1 2 3 4 5 6 7 8; do
+    sleep 15
+    line="---- bootwatch $((i * 15))s: procs:"
+    ps > /tmp/bootwatch.ps 2>&1
+    ls /scheme > /tmp/bootwatch.schemes 2>/dev/null
+    while read -r -a f; do
+        [ "${f[0]}" = PID ] && continue
+        n="${f[-1]##*/}"
+        case "$n" in "[kmain]"|initfs|procmgr|initnsmgr|zerod|randd|ipcd|udsd|logd|nulld|ramfs|bash|ps) continue ;; esac
+        line="$line $n"
+    done < /tmp/bootwatch.ps
+    line="$line | schemes:"
+    while read -r name; do
+        case "$name" in network*|disk.usb*|usb*|audiohw) line="$line $name" ;; esac
+    done < /tmp/bootwatch.schemes
+    echo "$line"
+done
+"""
+
+[[files]]
+path = "/usr/lib/init.d/05_bootwatch.service"
+data = """
+[unit]
+description = "Boot progress watchdog"
+
+[service]
+cmd = "bash"
+args = ["/usr/lib/bootwatch.sh"]
+type = "oneshot_async"
+"""
+
