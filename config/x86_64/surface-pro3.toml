@@ -11,6 +11,8 @@ filesystem_size = 1024
 base = "local"
 # Patched: timespec::subtract borrow bug made timed waits ~2 s late
 relibc = "source"
+# Patched: use the first of duplicate HPET tables (SP3 firmware has two)
+kernel = "source"
 
 # OpenGL (software llvmpipe for now) and demos to measure it
 mesa = {}
@@ -210,6 +212,9 @@ path = "/usr/lib/bootwatch.sh"
 mode = 0o755
 data = """
 #!/usr/bin/env bash
+# Printed before the first sleep: if this appears but no further lines do,
+# sleep() is not returning (timer interrupts not arriving).
+echo "---- bootwatch started $(date +%H:%M:%S.%N); next line in 15 s if sleep works ----"
 for i in 1 2 3 4 5 6 7 8; do
     sleep 15
     line="---- bootwatch $((i * 15))s: procs:"
