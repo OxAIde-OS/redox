@@ -319,7 +319,113 @@ fn timers(secs: u64) {
     println!("RESULT done");
 }
 
+/// Sleeper threads loop on 1 ms sleeps while the main thread spawns child
+/// processes (fork + exec). xhcid on Redox had worker threads whose 1 ms
+/// thread::sleep never returned while it spawned USB class drivers.
+fn forksleep(secs: u64, sleepers: usize) {
+    use std::sync::atomic::{AtomicU64, Ordering};
+    use std::sync::Arc;
+    let start = Instant::now();
+    let progress: Arc<Vec<AtomicU64>> = Arc::new((0..sleepers).map(|_| AtomicU64::new(0)).collect());
+    for i in 0..sleepers {
+        let progress = Arc::clone(&progress);
+        thread::spawn(move || loop {
+            thread::sleep(Duration::from_millis(1 + (i as u64 % 5)));
+            progress[i].store(start.elapsed().as_millis() as u64, Ordering::Relaxed);
+        });
+    }
+    let mut spawns = 0u64;
+    let mut stuck_reported = vec![false; sleepers];
+    let mut stuck_total = 0;
+    while start.elapsed() < Duration::from_secs(secs) {
+        let _ = std::process::Command::new("/usr/bin/true").status();
+        spawns += 1;
+        let now = start.elapsed().as_millis() as u64;
+        for i in 0..sleepers {
+            let last = progress[i].load(Ordering::Relaxed);
+            if now > 1000 && now - last > 1000 && !stuck_reported[i] {
+                stuck_reported[i] = true;
+                stuck_total += 1;
+                println!("forksleep: sleeper {} STUCK (last progress {} ms ago) after {} spawns", i, now - last, spawns);
+            }
+        }
+    }
+    println!("forksleep: {} spawns in {} s, {}/{} sleepers stuck", spawns, secs, stuck_total, sleepers);
+}
+
+/// Like xhcid's scheme workers: each worker blocks reading its request pipe,
+/// then naps a few times (1 ms thread::sleep) before replying. xhcid workers
+/// got stuck forever inside such a nap on Redox.
+fn readsleep(secs: u64, workers: usize) {
+    use std::io::{Read, Write};
+    use std::os::fd::FromRawFd;
+    let mut req_tx = Vec::new();
+    let mut rep_rx = Vec::new();
+    for i in 0..workers {
+        let mut a = [0i32; 2];
+        let mut b = [0i32; 2];
+        unsafe {
+            assert_eq!(libc_pipe(a.as_mut_ptr()), 0);
+            assert_eq!(libc_pipe(b.as_mut_ptr()), 0);
+        }
+        let mut req_r = unsafe { std::fs::File::from_raw_fd(a[0]) };
+        req_tx.push(unsafe { std::fs::File::from_raw_fd(a[1]) });
+        rep_rx.push(unsafe { std::fs::File::from_raw_fd(b[0]) });
+        let mut rep_w = unsafe { std::fs::File::from_raw_fd(b[1]) };
+        thread::Builder::new().name(format!("w{i}")).spawn(move || {
+            let mut byte = [0u8; 1];
+            while req_r.read_exact(&mut byte).is_ok() {
+                for k in 0..3 {
+                    thread::sleep(Duration::from_millis(1 + k));
+                }
+                if rep_w.write_all(&byte).is_err() {
+                    break;
+                }
+            }
+        }).unwrap();
+    }
+    let start = Instant::now();
+    let mut rounds = 0u64;
+    let mut worst = Duration::ZERO;
+    while start.elapsed() < Duration::from_secs(secs) {
+        for i in 0..workers {
+            req_tx[i].write_all(&[i as u8]).unwrap();
+        }
+        let t = Instant::now();
+        for i in 0..workers {
+            let mut byte = [0u8; 1];
+            rep_rx[i].read_exact(&mut byte).unwrap();
+        }
+        let took = t.elapsed();
+        if took > worst {
+            worst = took;
+        }
+        if took > Duration::from_secs(2) {
+            println!("readsleep: round {} took {:?} (STALL)", rounds, took);
+        }
+        rounds += 1;
+    }
+    println!("readsleep: {} rounds x {} workers in {} s, worst round {:?}", rounds, workers, secs, worst);
+}
+
+extern "C" {
+    #[link_name = "pipe"]
+    fn libc_pipe(fds: *mut i32) -> i32;
+}
+
 fn main() {
+    if env::args().nth(1).as_deref() == Some("readsleep") {
+        let secs = env::args().nth(2).and_then(|a| a.parse().ok()).unwrap_or(20);
+        let n = env::args().nth(3).and_then(|a| a.parse().ok()).unwrap_or(32);
+        readsleep(secs, n);
+        return;
+    }
+    if env::args().nth(1).as_deref() == Some("forksleep") {
+        let secs = env::args().nth(2).and_then(|a| a.parse().ok()).unwrap_or(20);
+        let n = env::args().nth(3).and_then(|a| a.parse().ok()).unwrap_or(8);
+        forksleep(secs, n);
+        return;
+    }
     if env::args().nth(1).as_deref() == Some("timers") {
         let secs = env::args().nth(2).and_then(|a| a.parse().ok()).unwrap_or(15);
         timers(secs);

@@ -227,8 +227,7 @@ for i in $(seq 1 40); do
     sleep 15
     line="---- bootwatch $((i * 15))s: procs:"
     ps > /tmp/bootwatch.ps 2>&1
-    ls /scheme > /tmp/bootwatch.schemes 2>/dev/null &
-    lsp=$!; sleep 2; kill $lsp 2>/dev/null && echo "   (ls /scheme HUNG)"
+    : > /tmp/bootwatch.schemes   # ls /scheme hung on the SP3 and each try leaked a stuck process
     while read -r -a f; do
         [ "${f[0]}" = PID ] && continue
         n="${f[-1]##*/}"
@@ -247,18 +246,7 @@ for i in $(seq 1 40); do
         case "$name" in network*|disk.usb*|usb*|audiohw) line="$line $name" ;; esac
     done < /tmp/bootwatch.schemes
     echo "$line"
-    # USB devices xhcid has attached (time-limited in case xhcid is stuck)
-    while read -r hc; do
-        case "$hc" in usb.*)
-            : > /tmp/bootwatch.usb
-            ( for p in 1 2 3 4 5 6 7 8 9 10 11 12 13; do
-                  st=$(cat "/scheme/$hc/port$p/state" 2>/dev/null) && printf 'port%s=%s ' "$p" "$st"
-              done; echo "(end)" ) > /tmp/bootwatch.usb 2>&1 &
-            lp=$!; sleep 3
-            kill $lp 2>/dev/null && echo "   $hc: ls HUNG (xhcid not answering)" || echo "   $hc: $(tr '\n' ' ' < /tmp/bootwatch.usb)"
-            ;;
-        esac
-    done < /tmp/bootwatch.schemes
+    # (no USB port probe: each hung open into xhcid held a worker thread forever)
 done
 """
 
@@ -313,12 +301,15 @@ OFFSET_BLOCKS=32768        # 2 GiB in 64 KiB blocks
 MAX=$((16 * 1024 * 1024))  # cap each snapshot at 16 MiB
 find_stick() {
     local c
-    for c in 1 2 3 4 5 6 7 8 9 10 11 12 13 14 15 \\
-             1.1 1.2 1.3 1.4 10.1 10.2 10.3 10.4 13.1 13.2 13.3 13.4; do
+    for c in 10.2 10.1 10.3 10.4 1.1 1.2 1.3 1.4 1 2 3 4 5 6 9 11 12 13 14 15 5.1 5.2 5.3 5.4; do
         local d="/scheme/disk.usb-usb.pci-0000-00-14.0_xhci+$c-scsi/0"
-        [ -e "$d" ] || continue
-        # The boot stick has a GPT ("EFI PART" in LBA 1).
-        if dd if="$d" bs=512 skip=1 count=1 2>/dev/null | head -c 8 | grep -q "EFI PART"; then
+        # Opening a /scheme path could hang on the SP3: check each candidate
+        # in the background with a 3 s limit. The boot stick has a GPT
+        # ("EFI PART" in LBA 1).
+        ( dd if="$d" bs=512 skip=1 count=1 2>/dev/null | head -c 8 > /tmp/logsaver.sig ) &
+        local p=$!; sleep 1
+        kill -0 $p 2>/dev/null && { sleep 2; kill $p 2>/dev/null; }
+        if grep -q "EFI PART" /tmp/logsaver.sig 2>/dev/null; then
             echo "$d"; return 0
         fi
     done
@@ -341,10 +332,6 @@ while true; do
         echo "REDOXLOG v1 snapshot $n at $(date) boot+$((n * 10))s dev $dev"
         echo "== ps"; ps 2>&1
         echo "== net"; cat /scheme/netcfg/ifaces/eth0/addr/list 2>&1
-        for hc in pci-0000-00-14.0_xhci; do
-            echo "== usb $hc port states"
-            limited bash -c "for p in 1 2 3 4 5 6 7 8 9 10 11 12 13 1.1 1.2 1.3 1.4 10.1 10.2 10.3 10.4; do st=\\$(cat /scheme/usb.$hc/port\\$p/state 2>/dev/null) && echo port\\$p=\\$st; done"
-        done
         echo "== /scheme/sys/log"; cat /scheme/sys/log 2>&1
         for f in $(find /scheme/logging -name '*.log' ! -name '*.ansi.log' 2>/dev/null); do
             echo "== $f"; cat "$f" 2>&1
