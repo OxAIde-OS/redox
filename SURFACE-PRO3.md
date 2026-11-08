@@ -99,13 +99,30 @@ stick through with `-device usb-host,...`, and `dd` from
 ## What's still missing
 
 ### WiFi (biggest gap)
-* Redox has **no** wireless subsystem: no 802.11 MAC layer, no WPA supplicant,
-  no drivers.
-* There is **no BSD-licensed driver for the 88W8897**. FreeBSD `mwl(4)` covers
-  only the 88W8363 family. OpenBSD and NetBSD don't have one either. The only
-  driver is Linux `mwifiex`, which is GPL, so it can't be used as a reference
-  under this project's rules.
-* Networking instead comes from a USB Ethernet adapter through `axged`.
+* Redox has no wireless subsystem; the SP3's Marvell 88W8897 (`11AB:2B38`)
+  has no Redox driver.
+* Non-GPL sources found (2026-11-07):
+  * **NXP MLAN, BSD-3-Clause**, in Zephyr's `hal_nxp`
+    (`mcux/middleware/wifi_nxp/wifidriver`: `mlan_fw.h` host command
+    structures, join/scan/11n/11ac/WMM). Same firmware command family, but
+    written for SDIO/IMU parts (88W8987, IW416, IW61x), not PCIe.
+  * **samjay22/MarvellW8897, MIT** (macOS kext for the Surface Pro 4's
+    88W8897): PCIe firmware-download protocol, a unit test, and a QEMU
+    device model of the 8897 firmware helper; Surface measurements (BAR2 is
+    the live window, firmware-ready signature `0xfedcba00` at `0xC44` and
+    `0xCF0`, 32-bit DMA, disable auto deep sleep). It reached WPA2 + DHCP
+    on an SP4, intermittently. Its MLAN core is NXP's **GPL-2.0** mwifiex
+    (submodule) and its `MWIFIEX_PCIE_BRINGUP_SOURCE_NOTES.md` describes GPL
+    code: both off-limits for this port.
+  * Firmware `pcie8897_uapsta.bin` under Marvell's redistributable licence.
+  * WPA2: firmware embedded supplicant, or wpa_supplicant (BSD).
+* Shape of a driver: firmware does 802.11 MLME and 802.3 conversion, so the
+  Redox driver is an Ethernet-like `network.*` scheme (like `axged`) plus
+  scan/join commands. Unknown: the 8897 PCIe ring layout, which the BSD MLAN
+  doesn't cover.
+* Plan: (1) port the MIT firmware loader and test it against the QEMU model,
+  (2) bring up the command path with BSD MLAN definitions, (3) data rings,
+  (4) WPA2. Needs working USB on the SP3 first (for ssh/logs).
 
 ### USB Ethernet (`axged`) notes
 * Supported IDs: ASIX `0B95:1790` (AX88179/179A), `0B95:178A` (AX88178A),
