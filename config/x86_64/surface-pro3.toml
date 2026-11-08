@@ -13,6 +13,8 @@ base = "local"
 relibc = "source"
 # Patched: use the first of duplicate HPET tables (SP3 firmware has two)
 kernel = "source"
+# Patched: 5 s auto-boot in the resolution menu (unattended reboots)
+bootloader = "source"
 
 # OpenGL (software llvmpipe for now) and demos to measure it
 mesa = {}
@@ -263,14 +265,9 @@ type = "oneshot_async"
 """
 
 
-# Diagnostics: no GUI, so the boot log and bootwatch stay on screen.
-[[files]]
-path = "/usr/lib/init.d/20_orbital"
-data = """
-"""
 
-# Extra login consoles (Win+F3, Win+F4) so one hung shell doesn't lock out
-# the keyboard. VT 3 is free while orbital is disabled.
+# Extra login consoles (Win+F4, Win+F5) so one hung shell doesn't lock out
+# the keyboard. VT 3 is the desktop (orbital).
 [[files]]
 path = "/usr/lib/init.d/31_extra_consoles.target"
 data = """
@@ -278,8 +275,8 @@ data = """
 description = "Extra login consoles"
 requires_weak = [
     "30_console.target",
-    "getty@3.service",
     "getty@4.service",
+    "getty@5.service",
 ]
 """
 
