@@ -1,0 +1,28 @@
+--- a/src/main.rs
++++ b/src/main.rs
+@@ -663,6 +663,9 @@
+             writeln!(w, "REDOXFS_PASSWORD_SIZE={:016x}", password.len()).unwrap();
+         }
+ 
++        #[cfg(target_os = "uefi")]
++        writeln!(w, "EFI_RUNTIME_SERVICES={:016x}", os::efi_runtime_services()).unwrap();
++
+         #[cfg(target_arch = "riscv64")]
+         {
+             let boot_hartid = os::efi_get_boot_hartid()
+--- a/src/os/uefi/mod.rs
++++ b/src/os/uefi/mod.rs
+@@ -33,6 +33,13 @@
+ #[cfg(target_arch = "riscv64")]
+ pub use arch::efi_get_boot_hartid;
+ 
++/// Address of the UEFI Runtime Services table, passed to the kernel so it can
++/// reset through ResetSystem (the only reset that works on a Surface Pro 3).
++/// SetVirtualAddressMap uses an identity map, so the address stays valid.
++pub fn efi_runtime_services() -> usize {
++    std::system_table().RuntimeServices as *const _ as usize
++}
++
+ pub(crate) fn page_size() -> usize {
+     // EDK2 always uses 4096 as the page size
+     4096
