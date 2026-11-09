@@ -280,11 +280,12 @@ requires_weak = [
 ]
 """
 
-# Stay on the boot log (VT 1); minimal.toml's switch to VT 2 hid the log on
-# the SP3, and without a working keyboard there was no way back.
+# Show the desktop (VT 3) once booted. Boot log: Win+F1; logins: Win+F2/F4/F5.
 [[files]]
 path = "/usr/lib/init.d/30_console_switch"
 data = """
+requires_weak 30_console.target 20_orbital
+inputd -A 3
 """
 
 # Diagnostics: every 10 s, write the system log, all driver logs and a status
