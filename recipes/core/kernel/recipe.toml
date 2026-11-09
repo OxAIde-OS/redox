@@ -3,7 +3,7 @@ description = "The Redox microkernel"
 
 [source]
 git = "https://gitlab.redox-os.org/redox-os/kernel.git"
-patches = ["hpet-duplicate-tables.patch", "timer-lost-wakeup.patch", "reset-without-8042.patch", "efi-reset.patch", "reset-trace.patch"]
+patches = ["hpet-duplicate-tables.patch", "timer-lost-wakeup.patch", "reset-without-8042.patch", "efi-reset.patch", "reset-trace.patch", "efi-reset-stack.patch"]
 
 [build]
 template = "custom"
