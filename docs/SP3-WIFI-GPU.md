@@ -88,6 +88,39 @@ on 4a vs 4b. 4a keeps the code small and Rust; drm-kmod's i915 (MIT) and the
 Haswell PRM are the references. Remember there is no GPU passthrough on the
 build hosts: all GPU work is tested on the SP3 itself.
 
+## Wi-Fi: driver status (mrvl8897d, base `drivers/net/mrvl8897d`)
+
+The MLAN path is working on the SP3 (2026-11-09):
+
+1. **Firmware download** (own Rust code, `src/fw.rs`): 723540 bytes in 2762
+   blocks, 2.1 s, firmware ready `0xfedcba00`.
+2. **MLAN with PCIe**: NXP's MLAN *including `mlan_pcie.c`* is available
+   under BSD-3 from Fuchsia (`nxpfmac/mlan`, commit `2235f037`, OSRB-reviewed;
+   see `mlan/PROVENANCE.md`). Vendored unmodified, compiled for `PCIE8897`
+   + `STA_SUPPORT`. `shim/redox_moal.c` implements MLAN's OS callbacks
+   (polled timers, pthread locks); `src/mlan.rs` provides BAR2 access and a
+   chunked DMA arena below 4 GiB. Firmware init completes: firmware 15.1
+   (release `0x150f4413`), 2x2, MAC `02:00:00:00:00:01`. Needed
+   `indrstcfg = 0xffffffff`, `feature_control = FEATURE_CTRL_DEFAULT`, power
+   save and auto deep sleep off.
+3. **Scan** (`--scan`): 7 BSSs on 2.4 GHz. 5 GHz is not scanned yet.
+
+Test by hand over SSH (no image rebuild needed): copy
+`stage/usr/lib/drivers/mrvl8897d` and `pcie8897_uapsta.bin` (from
+linux-firmware, Marvell redistributable licence) to `/tmp` on the SP3 and
+run `/tmp/mrvl8897d --fw /tmp/pcie8897_uapsta.bin --scan`.
+
+Next:
+* 5 GHz: check `fw_bands`/`config_bands` and the region code (11 channels).
+* Connect: the firmware has an embedded supplicant
+  (`FW_CAPINFO_SUPPLICANT_SUPPORT` set in `fw_cap 0x1878ffa3`), so WPA2-PSK
+  is `MLAN_OID_SEC_CFG_PASSPHRASE` + `MLAN_OID_BSS_START`; no wpa_supplicant.
+* Data path: expose a Redox network scheme (as `axged` does via
+  `driver-network`), feed `moal_recv_packet` into it and TX through
+  `mlan_send_packet`.
+* Interrupts: MSI instead of polling; then a pcid config entry so it starts
+  at boot, and a firmware package.
+
 ## Wi-Fi
 
 Redox has no 802.11 stack and no Wi-Fi driver. Options:
@@ -116,7 +149,7 @@ Redox has no 802.11 stack and no Wi-Fi driver. Options:
    (USB rtw88 dongle, for instance); it needs LinuxKPI 802.11, which itself
    sits on FreeBSD net80211. Largest option.
 
-Recommendation: option 1 for the built-in card. First milestone, entirely
+Recommendation: option 1 for the built-in card (now in progress, see above; the PCIe transport turned out to exist under BSD-3 in Fuchsia's copy of MLAN). First milestone, entirely
 observable with `pciprobe`-style tooling: download the firmware over BAR2 and
 see the ready signature (`0xfedcba00` at BAR2+`0xC44`/`0xCF0`, per the MIT
 project), then `GET_HW_SPEC` round trip through MLAN.
