@@ -149,6 +149,23 @@ args = ["--connect", "/etc/wifi/ssid", "/etc/wifi/pmk", "--daemon"]
 type = "oneshot_async"
 """
 
+# Panel brightness at boot (firmware leaves 100 %; 60 % is easier on the
+# battery and better for photos of the screen). Change with `backlight N`.
+[[files]]
+path = "/usr/lib/init.d/05_backlight.service"
+data = """
+[unit]
+description = "Panel backlight level"
+requires_weak = [
+    "00_pcid-spawner.service",
+]
+
+[service]
+cmd = "/usr/bin/backlight"
+args = ["60"]
+type = "oneshot_async"
+"""
+
 # Show the DHCP-assigned address on the console so you know where to ssh.
 [[files]]
 path = "/usr/lib/show-ip.sh"
