@@ -28,6 +28,11 @@ futex-stress = "source"
 # SSH server for remote access and log collection (key-only login).
 openssh = "source"
 
+# Wi-Fi (Marvell 88W8897, driver mrvl8897d in base): firmware, and the
+# network's SSID/PMK from git-ignored local files (tools/sp3/prep-wifi-files.sh).
+mrvl8897-firmware = "source"
+sp3-wifi-config = "source"
+
 [[files]]
 path = "/etc/ssh/sshd_config"
 postinstall = true
@@ -124,6 +129,23 @@ requires_weak = [
 [service]
 cmd = "/usr/bin/sshd"
 args = ["-D", "-e"]
+type = "oneshot_async"
+"""
+
+# Wi-Fi: connect with /etc/wifi/{ssid,pmk} and serve network.wlan0. Started
+# early so netstack can fall back to it when no wired adapter shows up.
+[[files]]
+path = "/usr/lib/init.d/09_wifi.service"
+data = """
+[unit]
+description = "Wi-Fi (Marvell 88W8897)"
+requires_weak = [
+    "00_pcid-spawner.service",
+]
+
+[service]
+cmd = "/usr/lib/drivers/mrvl8897d"
+args = ["--connect", "/etc/wifi/ssid", "/etc/wifi/pmk", "--daemon"]
 type = "oneshot_async"
 """
 

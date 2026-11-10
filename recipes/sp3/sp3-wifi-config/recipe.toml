@@ -1,0 +1,20 @@
+[package]
+description = "SP3 Wi-Fi network: SSID and WPA2 PMK for mrvl8897d (local secrets, never committed)"
+
+[source]
+# Filled by the user with tools/sp3/prep-wifi-files.sh --secrets
+# (git-ignored: my_*). The PMK ends up in the image as /etc/wifi/pmk (0600).
+path = "recipes/sp3/sp3-wifi-config/my_secrets"
+
+[build]
+template = "custom"
+script = """
+mkdir -p "${COOKBOOK_STAGE}/etc/wifi"
+chmod 700 "${COOKBOOK_STAGE}/etc/wifi"
+if [ -f "${COOKBOOK_SOURCE}/ssid" ] && [ -f "${COOKBOOK_SOURCE}/pmk" ]; then
+    cp "${COOKBOOK_SOURCE}/ssid" "${COOKBOOK_SOURCE}/pmk" "${COOKBOOK_STAGE}/etc/wifi/"
+    chmod 600 "${COOKBOOK_STAGE}/etc/wifi/ssid" "${COOKBOOK_STAGE}/etc/wifi/pmk"
+else
+    echo "sp3-wifi-config: no SSID/PMK prepared; Wi-Fi will stay off"
+fi
+"""

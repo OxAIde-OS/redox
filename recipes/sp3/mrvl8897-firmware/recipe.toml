@@ -1,0 +1,14 @@
+[package]
+description = "Marvell 88W8897 PCIe Wi-Fi firmware (linux-firmware, Marvell redistributable licence)"
+
+[source]
+# Filled by tools/sp3/prep-wifi-files.sh (git-ignored: my_*)
+path = "recipes/sp3/mrvl8897-firmware/my_files"
+
+[build]
+template = "custom"
+script = """
+mkdir -p "${COOKBOOK_STAGE}/usr/lib/firmware/mrvl" "${COOKBOOK_STAGE}/usr/share/licenses/mrvl8897-firmware"
+cp "${COOKBOOK_SOURCE}/pcie8897_uapsta.bin" "${COOKBOOK_STAGE}/usr/lib/firmware/mrvl/"
+cp "${COOKBOOK_SOURCE}/LICENCE.Marvell" "${COOKBOOK_STAGE}/usr/share/licenses/mrvl8897-firmware/"
+"""
