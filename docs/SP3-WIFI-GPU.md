@@ -105,21 +105,41 @@ The MLAN path is working on the SP3 (2026-11-09):
    save and auto deep sleep off.
 3. **Scan** (`--scan`): 7 BSSs on 2.4 GHz. 5 GHz is not scanned yet.
 
-Test by hand over SSH (no image rebuild needed): copy
-`stage/usr/lib/drivers/mrvl8897d` and `pcie8897_uapsta.bin` (from
-linux-firmware, Marvell redistributable licence) to `/tmp` on the SP3 and
-run `/tmp/mrvl8897d --fw /tmp/pcie8897_uapsta.bin --scan`.
+4. **Connect** (`--connect SSID_FILE PMK_FILE`): firmware supplicant with a
+   precomputed PMK (PBKDF2-SHA1(passphrase, SSID, 4096, 32)); associates
+   and installs WPA2 keys on 2.4 and 5 GHz. Needed: `dev_cap_mask =
+   0xffffffff` (else MLAN hides the firmware supplicant, 5 GHz, 11n/ac),
+   stubs for `moal_tp_accounting*`, the target RSN element reduced to plain
+   PSK (MLAN prefers PSK-SHA256, which this 2016 firmware cannot finish on
+   WPA2/WPA3 transition APs), BSS_STOP on exit, retry with rescan on
+   status 30.
+5. **Data path**: RX via `moal_recv_packet` plus `DEFER_RX_WORK` ->
+   `mlan_rx_process`; TX via `mlan_send_packet`. `--dhcp-test` gets a DHCP
+   OFFER from the LAN router.
+6. **Daemon** (`--daemon`): serves `network.wlan0`, interrupt driven (MSI),
+   idles blocked. `--scheme-test` (a second process) gets a DHCP OFFER
+   through the scheme.
+
+Known limits:
+* TX only works when MLAN downloaded the firmware in this boot. Firmware
+  left running by an earlier session (or downloaded by `src/fw.rs`) gives
+  commands and RX but never consumes TX descriptors; FUNC_SHUTDOWN and the
+  CPU_INTR_RESET doorbell do not restart it. Run the driver once per boot.
+* netstack uses only the first `network.*` scheme it finds at start, so the
+  Wi-Fi link is not used by the system yet.
+
+Test by hand over SSH: copy `stage/usr/lib/drivers/mrvl8897d` and
+`pcie8897_uapsta.bin` (linux-firmware, Marvell redistributable licence) to
+`/tmp`, plus the SSID and PMK files (mode 600, delete after), then
+`/tmp/mrvl8897d --fw /tmp/pcie8897_uapsta.bin --connect /tmp/wifi.ssid
+/tmp/wifi.pmk --dhcp-test` (or `--daemon`, then `--scheme-test`).
 
 Next:
-* 5 GHz: check `fw_bands`/`config_bands` and the region code (11 channels).
-* Connect: the firmware has an embedded supplicant
-  (`FW_CAPINFO_SUPPLICANT_SUPPORT` set in `fw_cap 0x1878ffa3`), so WPA2-PSK
-  is `MLAN_OID_SEC_CFG_PASSPHRASE` + `MLAN_OID_BSS_START`; no wpa_supplicant.
-* Data path: expose a Redox network scheme (as `axged` does via
-  `driver-network`), feed `moal_recv_packet` into it and TX through
-  `mlan_send_packet`.
-* Interrupts: MSI instead of polling; then a pcid config entry so it starts
-  at boot, and a firmware package.
+* netstack: pick the adapter by config / prefer wired, or support several
+  adapters (needed to use Wi-Fi untethered).
+* Start at boot: pcid config entry for `11ab:2b38`, a firmware package,
+  and where the SSID/PMK live (e.g. `/etc/wifi/`, mode 600).
+* Remove the polled leftovers and debug canaries in the shim.
 
 ## Wi-Fi
 
