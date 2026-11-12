@@ -1,0 +1,284 @@
+# Surface Pro 3 on Redox: roadmap to a complete system (2026-11-11)
+
+This is the index for the remaining work. It was written after reading every
+note left so far and checking the open questions against the code and the
+live SP3:
+
+- `docs/SP3-HANDOFF.md`: day-to-day state, flashing, debugging aids
+- `docs/SP3-GPU-HANDOFF.md`: LinuxKPI shim state
+- `docs/SP3-WIFI-GPU.md`: Wi-Fi and GPU option analysis, measured registers
+- `SURFACE-PRO3.md`: hardware table and the bug list
+- `MESA-PORT.md`: Mesa and the render uAPI
+- `docs/sp3-logs/`: Linux reference captures
+
+Those stay the detailed references. Where they disagree with this file,
+this file is newer (see "Stale statements" at the end).
+
+Effort figures are rough guesses for planning, not commitments.
+
+## 1. Where things stand
+
+| Area | State on the real SP3 | Still to do |
+|---|---|---|
+| Boot | Live ISO from USB, remote reboot works | Install to SSD, `shutdown` (S5) untested |
+| USB (xhcid) | Works, Type Cover hot attach fixed | **Polls** (one busy core), boot stall still seen, hub hot-swap storm |
+| Keyboard / touchpad | Works | Precision touchpad mode, gestures |
+| Touch screen + pen | Works (`i2chidd`, 2026-11-11) | **Polls** (~20% of a core), single touch, no pressure |
+| Ethernet (AX88179) | Works | Hotplug after boot |
+| Wi-Fi (88W8897) | Works at boot, MSI driven, ~12 Mbit/s | Runtime switch, reconnect, card reset, 5 GHz scan |
+| Backlight | 60% at boot, `backlight N` | Brightness keys |
+| Lid | **Does not work** (no ACPI event arrives) | Find the source in Linux |
+| Audio | `ihdad` disabled (stalls on ALC288) | Everything |
+| GPU | GOP framebuffer, llvmpipe | Page flip, 3D |
+| Bluetooth | Nothing | Everything (controller found, see §5) |
+| Battery / power button / sleep | Nothing | Everything |
+| Cameras, sensors | Nothing | Optional |
+
+## 2. Gaps found in the existing notes
+
+These were missing from the plan, or the plan assumed something the code
+does not provide. Each is picked up in a workstream below.
+
+1. **The kernel cannot deliver most device interrupts.** `ioapic.rs` maps
+   only legacy IRQs 0–15, and maps an IRQ without a MADT override as
+   edge / active high. There is no way to open a GSI above 15, or to ask
+   for level / active low. The touch interrupt (GSI 34, level, low) and the
+   I2C controller interrupt (IRQ 7, level, low, shared) cannot work until
+   this exists. The notes said "interrupts (GSI 34) are TODO" as if it
+   were driver work.
+2. **xhcid polling is hard-coded** (`get_int_method`: `if true { return
+   Polling }`, an upstream TODO). The controller has MSI and pcid can
+   allocate it. The interrupt path in the reactor has never run.
+3. **The firmware is left in legacy mode.** acpid never writes ACPI_ENABLE,
+   has no SCI handler and no GPE dispatch; EC events are polled every
+   200 ms. Power button, battery and thermal events all depend on this.
+4. **Bluetooth was not in any plan.** The controller is there: USB port 6,
+   Marvell `1286:204B`, standard HCI class `E0/01/01`. It appears only
+   after `mrvl8897d` has loaded the combo firmware. Redox has no Bluetooth
+   stack at all.
+5. **Bluetooth audio needs audio plumbing that does not exist.** `audiod`
+   opens one fixed `/scheme/audiohw` at start. There is no second sink and
+   no switching. xhcid has no isochronous transfers (needed only for
+   headset-microphone audio, not for music).
+6. **Two GPU plans contradict each other.** `MESA-PORT.md` plans a small
+   Rust driver using the DRM ioctl path that already exists in
+   `driver-graphics` and relibc. `SP3-GPU-HANDOFF.md` chose the LinuxKPI
+   route and a new `/scheme/drm/card0`. §6 reconciles them.
+7. **GPU memory.** GEM needs thousands of individual pages with known
+   physical addresses, mapped into client processes. `common::dma` only
+   hands out physically contiguous blocks, and an 8 MiB block already
+   failed during the Wi-Fi work. Nothing in the notes covers this.
+8. **The kernel lost-wakeup bug is still open** and every driver so far
+   works around it by not sleeping. A GPU driver full of work queues and
+   timers, and any battery-friendly design, need the root cause fixed.
+9. **No power management at all:** the kernel idles with `hlt` only, there
+   is no battery reading, no power button, and the SP3 has no S3 (Linux
+   logs "Low-power S0 idle used by default"), so "sleep" has to be
+   designed, not just enabled.
+10. **No install path.** The system only runs live from RAM. linux-host is on
+    the internal SSD and is the Linux reference, so installing needs a
+    partitioning decision from the user.
+11. **Small things nobody owns:** Redox does not answer ping; SSH host keys
+    are regenerated every live boot; relibc `todo_skip!` log spam; the
+    Wi-Fi card cannot be restarted without a reboot.
+
+## 3. Workstream A: interrupts and the platform base
+
+Do this first. It unblocks battery life, touch, audio, GPU and Bluetooth
+latency, and it is mostly testable in QEMU.
+
+| Step | What | Test | Effort |
+|---|---|---|---|
+| A1 | **Kernel: GSI interrupts.** Extend the irq scheme so a driver can open any GSI with trigger and polarity (for example `/scheme/irq/gsi-34?level,low`). Allocate a vector, program the IOAPIC entry, mask on delivery for level-triggered lines, unmask on acknowledge. Allow several openers of one line (IRQ 7 is shared by both I2C controllers). Print the IOAPIC entry count at boot and confirm it covers GSI 34 on the SP3. Ships as a kernel patch file like the others. | QEMU (a level-triggered device), then SP3 | 1–2 weeks |
+| A2 | **Kernel: lost wakeup root cause.** Reproduce with `futex-stress` and `hubtest.sh`, trace timer arming against context switch. Remove the workarounds only after a week of clean runs. | QEMU | unknown; time-box 1 week, then keep workarounds |
+| A3 | **xhcid on MSI.** Remove the forced polling, make the event-ring acknowledge path work, keep polling as a fallback flag. Expect the busy core to go away. | QEMU `multitest.sh`, then SP3 | 1 week |
+| A4 | **acpid: ACPI mode and SCI.** Write ACPI_ENABLE at start, handle the SCI (IRQ 9): PM1 status (power button), GPE dispatch to `_Lxx`/`_Exx`, EC GPE `0x38` in place of the 200 ms poll. Run `_REG` for the EC. | SP3 only (QEMU for the generic path) | 1–2 weeks |
+| A5 | **acpid: device resources.** Parse `_CRS` (memory, interrupt, I2C address) and expose it, so `i2chidd` stops hard-coding `0xFE105000` / `0x60` / GSI 34. Fix whatever makes `I2C1._PS0` fail with "Invalid argument". | SP3 | 1 week |
+| A6 | **i2chidd on interrupts.** Wait on GSI 34 instead of polling; use the controller interrupt (IRQ 7) inside transfers instead of spinning. | SP3 | days, after A1 |
+| A7 | **Kernel idle.** Deeper C-states with `mwait` (from `_CST`), measured with the battery numbers from B2. | SP3 | 1 week, optional until battery matters |
+
+Open risk: A3 touches the driver that took the most debugging so far. Keep
+the polling build flashable until MSI has survived the reboot and hot-plug
+tests.
+
+## 4. Workstream B: power, lid, buttons, install
+
+| Step | What | Notes |
+|---|---|---|
+| B1 | **Lid source.** In linux-host: `evtest` on "Lid Switch", watch `/sys/firmware/acpi/interrupts/*` and `/proc/interrupts` while closing the cover. | Needs the user and a Linux boot. Until then the only signal is the Type Cover leaving USB, which also happens when it is pulled off. |
+| B2 | **Battery and AC.** Evaluate `BAT0._BST/_BIX` and `AC0._PSR` through acpid; a `/scheme/power` (or a file under `/scheme/acpi`) with percent, state, rate; notifications from EC events once A4 works. | Gives the numbers to judge A3, A6 and A7 by. |
+| B3 | **Power and volume buttons.** Power button through PM1 (A4). Volume and the Windows button are `MSHW0028` on the Lynx Point GPIO controller (`INT33C7`): needs a small GPIO driver with interrupts (A1). | |
+| B4 | **Shutdown.** Test plain `shutdown` (S5). | Untested since the SLP_TYP fix. |
+| B5 | **"Sleep".** The SP3 has no S3. Realistic first version: panel and backlight off, Wi-Fi power save, USB selective suspend off, CPUs in the deepest C-state, wake on power button or cover. | After A4, A7, B1. |
+| B6 | **Install to the SSD.** Put `usbscsid` in the initfs or add an installer that writes a RedoxFS partition; decide the layout with the user because linux-host lives there. Persistent SSH host keys come with it. | Ask the user before touching the SSD. |
+| B7 | **Brightness keys** on the Type Cover → `backlight +N/-N`. | Small. |
+
+## 5. Workstream C: Bluetooth (audio, HID, gamepads)
+
+### Facts (measured 2026-11-11)
+
+- Controller: USB port 6, "Marvell Bluetooth and Wireless LAN Composite
+  Device", `1286:204B`, class `E0/01/01` (standard HCI over USB).
+- Endpoints: interrupt IN `0x83` (events), bulk IN `0x84` / OUT `0x04`
+  (ACL data), isochronous `0x85` / `0x05` with alternate settings (SCO).
+- It enumerates only after `mrvl8897d` downloads `pcie8897_uapsta.bin`, so
+  Bluetooth depends on the Wi-Fi driver having started, even with no Wi-Fi
+  network configured. Today `mrvl8897d` exits early in that case.
+- The chip is Bluetooth 4.0 dual mode: classic (BR/EDR) and Low Energy.
+
+### What each goal needs
+
+| Goal | Protocols | Notes |
+|---|---|---|
+| Headphones / speakers | Classic: L2CAP, SDP, AVDTP, A2DP source, SBC encoder | Runs on ACL data; no isochronous USB needed |
+| Volume / play keys | AVRCP | Optional, after A2DP |
+| Headset microphone | HFP + SCO | Needs isochronous transfers in xhcid; defer |
+| Keyboards, mice, most gamepads | Classic HID (HIDP over L2CAP) | DualShock 4, Switch Pro, 8BitDo, older Xbox One S firmware |
+| Newer Xbox pads, BLE mice / keyboards | LE: ATT/GATT, SMP pairing, HID over GATT | |
+
+### Design
+
+```
+btusbd      USB transport: claims class E0/01/01, serves raw HCI packets
+            (commands, events, ACL) as /scheme/bt.hci0
+bthostd     host stack: controller init, discovery, pairing and stored
+            keys, L2CAP, SDP; serves connections to profile daemons
+bthidd      HID host: feeds reports to the existing hidinput crate, so
+            keyboards, mice and gamepads reach inputd exactly as USB ones do
+bta2dpd     A2DP source: appears as an audio sink for audiod
+btctl       scan / pair / connect / forget from the shell
+```
+
+Pairing keys go in `/etc/bluetooth`, mode 600, never logged, same rule as
+the Wi-Fi PMK.
+
+### Stack source (decide in C1)
+
+GPL is out, which rules out BlueZ. Candidates, **licences to be verified
+from the source headers when pinned, with a PROVENANCE file as was done
+for MLAN**:
+
+- **Own Rust host for classic**, written from the public Bluetooth Core
+  Specification, with the NetBSD stack (`netbt`, `bthidev`, `bta2dpd` and
+  its SBC encoder; believed BSD-2) as behavioural reference. The classic
+  subset needed (HCI, L2CAP basic mode, SDP client, HIDP, AVDTP) is
+  moderate in size and fits Redox's scheme model without a porting layer.
+- **TrouBLE** (Embassy's Rust LE host, built on `bt-hci`; believed
+  MIT/Apache) for the LE half. Check that central role, GATT client and
+  pairing are complete enough, and what it takes to run it on std.
+- **Pigweed Sapphire** (Fuchsia's dual-mode host in C++, Bluetooth SIG
+  qualified; believed Apache-2.0) as the fallback if a home-grown classic
+  host proves unreliable. It brings L2CAP, SDP, SM, GAP, GATT and SCO but
+  no A2DP or HID profile, and needs its async dispatcher ported.
+
+Recommendation: own Rust classic host first, because gamepads and
+headphones are both classic; add LE through TrouBLE afterwards.
+
+### Milestones
+
+| Step | What | Depends on | Effort |
+|---|---|---|---|
+| C0 | `mrvl8897d` loads firmware even with no network configured; xhcid `drivers.toml` entry for class `E0/01/01` | — | days |
+| C1 | `btusbd` + HCI bring-up: reset, read address and features, inquiry and LE scan list real devices. **Decision point** on the stack source. | C0 | 1 week |
+| C2 | Classic link: connect, Secure Simple Pairing, stored link keys, L2CAP, SDP query | C1 | 2–3 weeks |
+| C3 | Classic HID through `hidinput`: a keyboard or mouse, then gamepads. Gamepad mapping already exists in `hidinput` for USB; add per-pad quirks only where a pad needs one. | C2 | 1–2 weeks |
+| C4 | Audio prerequisites: `audiod` can start without `ihdad`, can list sinks and switch between them | D1 helps but is not required | 1 week |
+| C5 | A2DP source with SBC to a headphone; then AVRCP volume | C2, C4 | 2–3 weeks |
+| C6 | LE: scan, connect, pairing, GATT client, HID over GATT | C1 | 2–4 weeks |
+| C7 | Headset microphone (HFP/SCO) | isochronous in xhcid | later, optional |
+
+Risks: Wi-Fi and Bluetooth share one radio and one firmware; coexistence
+is the firmware's job but throughput may drop. A Wi-Fi card reset (E3)
+also drops Bluetooth. xhcid's 1–5 ms polling naps add latency until A3.
+
+## 6. Workstream D: audio, and Workstream G: GPU
+
+### D. Audio
+
+| Step | What |
+|---|---|
+| D1 | Make `ihdad` survive the ALC288: the Linux codec dump in `sp3-logs/` gives the widget graph and pin configuration (speaker `0x14`, headphone `0x21`, internal mic `0x12`, mic `0x18`). Find where widget enumeration stalls; likely a command with no response and no timeout. |
+| D2 | Interrupt-driven `ihdad` (MSI), jack sense through unsolicited responses, speaker / headphone switching. |
+| D3 | Microphone capture; DisplayPort audio (`8086:0A0C`) only once the GPU driver exists. |
+
+### G. GPU: one plan
+
+Decision recorded 2026-11-10: the LinuxKPI route (drm-kmod i915, MIT, on
+FreeBSD LinuxKPI, BSD-2, on our compat layer). `MESA-PORT.md`'s small Rust
+driver is now the **fallback**, not a parallel plan. What carries over from
+`MESA-PORT.md` unchanged: the list of ioctls crocus needs, the relocation
+and syncobj requirements, and the privileged-batch caveat.
+
+Corrections to the handoff:
+
+- **Use the existing DRM ioctl path** (`driver-graphics/src/ioctl`, relibc
+  `sys_ioctl/redox/drm.rs`) and extend it with the i915 ioctls, rather
+  than inventing `/scheme/drm/card0`. libdrm is already ported against it.
+- **Display ownership:** `vesad` owns the GOP framebuffer today. Either
+  i915 stays render-only at first (no modeset, `vesad` keeps scanout, GL
+  frames are copied into Orbital windows), or i915's KMS is wrapped as a
+  `driver-graphics` display driver and replaces `vesad`. Start render-only.
+
+Missing pieces to add to the shim plan, in the order they will bite:
+
+| Step | What | Test |
+|---|---|---|
+| G1 | Finish the compile pass (18 of 389 today), then LinuxKPI `src/*.c`, then link for the undefined-symbol list | host |
+| G2 | Backend: malloc, locks, sleep / wakeup, callout, taskqueue, time, mini newbus, pcid, physmap. Needs A2 or it inherits the lost-wakeup bug. | QEMU unit tests without a GPU |
+| G3 | **Page allocator.** A way to get many single pages with physical addresses and no contiguity requirement, and to map them into another process. Probably a kernel or `memory` scheme addition. Without it GEM cannot work. | QEMU |
+| G4 | First hardware milestone: i915 probe, forcewake, register reads | SP3 (Haswell, no firmware needed); gpu-host needs `force_probe` and DMC firmware |
+| G5 | GEM and the ring: GGTT, legacy ring submission, one hand-built batch; MSI for completion. **Go / no-go:** if this is not reached after roughly six weeks of shim work, switch to the `MESA-PORT.md` spike. | SP3 only |
+| G6 | uAPI: the i915 ioctls through the DRM path, buffer mmap into clients, PRIME fd passing, syncobjs. Stub `sync_file` (the Linux header is GPL-only; crocus uses syncobjs). Skip `GEM_USERPTR`. Keep the MIT command parser so clients are isolated. | SP3 |
+| G7 | Mesa: build crocus, teach the `redox` EGL platform to open the render node and present with a CPU copy | SP3; `gears` then a GL conformance subset |
+| G8 | Zero-copy scanout and page flip through i915 KMS, backlight through the driver, external DisplayPort, `hasvk` Vulkan | later |
+
+gpu-host (Alder Lake in a nested VM, vIOMMU now set to virtio) is for G1–G3
+and for exercising the shim on a second chip. Everything Haswell-specific
+is tested on the SP3. The Proxmox host stays off limits.
+
+## 7. Workstream E: networking, and F: desktop completeness
+
+| Step | What |
+|---|---|
+| E1 | netstack switches adapter at runtime (Ethernet unplugged → Wi-Fi, and back); adapter hotplug |
+| E2 | Wi-Fi reconnect after signal loss or AP restart; rescan; 5 GHz in scans |
+| E3 | Card reset through the root port link-disable bit (`00:1c.0`, Link Control bit 4) so the driver can restart without a reboot |
+| E4 | Answer ICMP echo; keep SSH host keys across boots (with B6) |
+| E5 | Clean the debug leftovers in `shim/redox_moal.c` |
+| F1 | Multitouch and pen pressure: needs an Orbital / inputd protocol first |
+| F2 | Tablet use: on-screen keyboard, rotation (needs the sensor hub; identify `MSHW0005/6/9/27/29` first), HiDPI scaling at 2160×1440 |
+| F3 | Status in the desktop: battery, Wi-Fi, Bluetooth, volume, brightness |
+| F4 | Quiet the relibc `todo_skip!` log spam |
+| F5 | Cameras (UVC, USB ports 7 and 8): optional, needs isochronous transfers |
+
+## 8. Suggested order
+
+1. **A1, A3, A4** (interrupts and ACPI mode): everything else gets easier
+   and the battery stops draining on two polling loops.
+2. **C0, C1** (Bluetooth controller up): cheap, and it settles the stack
+   decision early.
+3. **B2, B4, A6** (battery numbers, shutdown, touch on interrupts).
+4. **C2, C3** (Bluetooth HID and gamepads), with **G1, G2** on the host in
+   between hardware sessions.
+5. **D1, C4, C5** (internal audio, audio routing, Bluetooth audio).
+6. **G3 → G7** (3D), the longest stretch.
+7. **B5, B6, C6, E, F** as they become the most annoying thing left.
+
+What needs the user rather than code: B1 (a Linux boot and closing the
+cover), B6 (how to share the SSD with linux-host), and pairing tests in C2–C6
+(the devices to pair).
+
+## 9. Stale statements in the older notes
+
+- `SP3-HANDOFF.md`, "Current status" and "Open issues" 7–8: written
+  2026-11-09. Wi-Fi, touch and backlight now work; see the dated sections
+  at its end.
+- `SURFACE-PRO3.md`: still lists Wi-Fi as "not done" and the touch screen
+  as USB. It is an I2C device, and both work.
+- `SP3-WIFI-GPU.md`: "netstack uses only the first adapter" and "not
+  started at boot" are fixed. Its GPU table recommends the small route;
+  the LinuxKPI route was chosen afterwards.
+- `SP3-GPU-HANDOFF.md`: the hardware checklist at the top is done (results
+  in `SP3-HANDOFF.md`, 2026-11-11). The Wi-Fi address is `.121`, not
+  `.125`.
+- `MESA-PORT.md`: its milestones 1–4 are now the fallback plan (§6).
