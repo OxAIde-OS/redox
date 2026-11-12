@@ -230,7 +230,7 @@ Missing pieces to add to the shim plan, in the order they will bite:
 
 | Step | What | Test |
 |---|---|---|
-| G1 | Finish the compile pass (18 of 389 today), then LinuxKPI `src/*.c`, then link for the undefined-symbol list | host |
+| G1 | Finish the compile pass (328 of 348 on 2026-11-12; was 18 of 389), then LinuxKPI `src/*.c`, then link for the undefined-symbol list | host |
 | G2 | Backend: malloc, locks, sleep / wakeup, callout, taskqueue, time, mini newbus, pcid, physmap. Needs A2 or it inherits the lost-wakeup bug. | QEMU unit tests without a GPU |
 | G3 | **Page allocator.** A way to get many single pages with physical addresses and no contiguity requirement, and to map them into another process. Probably a kernel or `memory` scheme addition. Without it GEM cannot work. | QEMU |
 | G4 | First hardware milestone: i915 probe, forcewake, register reads | SP3 (Haswell, no firmware needed); gpu-host needs `force_probe` and DMC firmware |
