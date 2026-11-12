@@ -10,7 +10,7 @@ cp $R/harddrive.img $S/fl.img; cp $R/redox-live.iso $S/fl.iso
 LOG=$S/serial-flash.log; FIFO=$S/flash.fifo
 rm -f $FIFO; mkfifo $FIFO
 exec 3<>$FIFO
-timeout 1800 qemu-system-x86_64 -enable-kvm -cpu host -m 3072 -smp 4 -machine q35 -bios /usr/share/edk2/ovmf/OVMF_CODE.fd -drive file=$S/fl.img,format=raw,if=none,id=d0 -device nvme,drive=d0,serial=redox,bootindex=0,addr=0x2 -device qemu-xhci,id=xhci,addr=0x3 -device usb-host,bus=xhci.0,hostbus=2,hostaddr=65 -device usb-kbd,bus=xhci.0 -net none -drive file=$S/fl.iso,format=raw,if=none,id=iso,readonly=on -device nvme,drive=iso,serial=iso,addr=0x5 -display none -serial stdio <&3 2>&1 | sed -u 's/\x1b\[[0-9;?]*[a-zA-Z]//g' > $LOG &
+timeout 1800 qemu-system-x86_64 -enable-kvm -cpu host -m 3072 -smp 4 -machine q35 -bios /usr/share/edk2/ovmf/OVMF_CODE.fd -drive file=$S/fl.img,format=raw,if=none,id=d0 -device nvme,drive=d0,serial=redox,bootindex=0,addr=0x2 -device qemu-xhci,id=xhci,addr=0x3 -device usb-host,bus=xhci.0,hostbus=2,hostaddr=7 -device usb-kbd,bus=xhci.0 -net none -drive file=$S/fl.iso,format=raw,if=none,id=iso,readonly=on -device nvme,drive=iso,serial=iso,addr=0x5 -display none -serial stdio <&3 2>&1 | sed -u 's/\x1b\[[0-9;?]*[a-zA-Z]//g' > $LOG &
 QPID=$!
 # $! is the sed at the end of the pipeline; kill QEMU itself by its image.
 killvm() { kill $(ps -C qemu-system-x86_64 -o pid=,args= | awk -v img="$S/fl.img" 'index($0, img) {print $1}') 2>/dev/null; kill $QPID 2>/dev/null; }
