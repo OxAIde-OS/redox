@@ -87,12 +87,17 @@ does not provide. Each is picked up in a workstream below.
 Do this first. It unblocks battery life, touch, audio, GPU and Bluetooth
 latency, and it is mostly testable in QEMU.
 
+Interrupt map from Linux (2026-11-11): one IOAPIC, GSI 0–39. IRQ 7 =
+both I2C controllers (shared), 9 = ACPI SCI, 18 = SMBus, 28 = `MSHW0030`
+(second I2C HID device), 34 = N-trig touch. xHCI, AHCI, i915, both HDA
+controllers, MEI and the Wi-Fi card all use MSI.
+
 | Step | What | Test | Effort |
 |---|---|---|---|
 | A1 | **Kernel: GSI interrupts.** Extend the irq scheme so a driver can open any GSI with trigger and polarity (for example `/scheme/irq/gsi-34?level,low`). Allocate a vector, program the IOAPIC entry, mask on delivery for level-triggered lines, unmask on acknowledge. Allow several openers of one line (IRQ 7 is shared by both I2C controllers). Print the IOAPIC entry count at boot and confirm it covers GSI 34 on the SP3. Ships as a kernel patch file like the others. | QEMU (a level-triggered device), then SP3 | 1–2 weeks |
 | A2 | **Kernel: lost wakeup root cause.** Reproduce with `futex-stress` and `hubtest.sh`, trace timer arming against context switch. Remove the workarounds only after a week of clean runs. | QEMU | unknown; time-box 1 week, then keep workarounds |
 | A3 | **xhcid on MSI.** Remove the forced polling, make the event-ring acknowledge path work, keep polling as a fallback flag. Expect the busy core to go away. | QEMU `multitest.sh`, then SP3 | 1 week |
-| A4 | **acpid: ACPI mode and SCI.** Write ACPI_ENABLE at start, handle the SCI (IRQ 9): PM1 status (power button), GPE dispatch to `_Lxx`/`_Exx`, EC GPE `0x38` in place of the 200 ms poll. Run `_REG` for the EC. | SP3 only (QEMU for the generic path) | 1–2 weeks |
+| A4 | **acpid: ACPI mode and SCI.** ACPI_ENABLE at start is done (2026-11-11). Still to do: handle the SCI (IRQ 9): PM1 status (power button), GPE dispatch to `_Lxx`/`_Exx`, EC GPE `0x38` in place of the 200 ms poll. Run `_REG` for the EC. | SP3 only (QEMU for the generic path) | 1–2 weeks |
 | A5 | **acpid: device resources.** Parse `_CRS` (memory, interrupt, I2C address) and expose it, so `i2chidd` stops hard-coding `0xFE105000` / `0x60` / GSI 34. Fix whatever makes `I2C1._PS0` fail with "Invalid argument". | SP3 | 1 week |
 | A6 | **i2chidd on interrupts.** Wait on GSI 34 instead of polling; use the controller interrupt (IRQ 7) inside transfers instead of spinning. | SP3 | days, after A1 |
 | A7 | **Kernel idle.** Deeper C-states with `mwait` (from `_CST`), measured with the battery numbers from B2. | SP3 | 1 week, optional until battery matters |
@@ -105,7 +110,7 @@ tests.
 
 | Step | What | Notes |
 |---|---|---|
-| B1 | **Lid source.** In linux-host: `evtest` on "Lid Switch", watch `/sys/firmware/acpi/interrupts/*` and `/proc/interrupts` while closing the cover. | Needs the user and a Linux boot. Until then the only signal is the Type Cover leaving USB, which also happens when it is pulled off. |
+| B1 | **Lid source: answered 2026-11-11.** Under Linux the lid comes through the EC: GPE `0x38` fires on close and on open and `LID0` changes state (`sp3-logs/linux-lid-irq-bt-2026-11-11.txt`). So `_Q36`/`_Q37` are the right path. The DSDT has no EC "enable events" step. The 2026-11-11 Redox test could not tell "no event" from "acpid ran the query and it failed silently" (failures were logged at debug level). acpid now enables ACPI mode at start and logs every EC query and failure (base, 2026-11-11). **Next: boot that image, close the cover, read `EC event` lines in the log.** | Needs the user at the SP3 under Redox. |
 | B2 | **Battery and AC.** Evaluate `BAT0._BST/_BIX` and `AC0._PSR` through acpid; a `/scheme/power` (or a file under `/scheme/acpi`) with percent, state, rate; notifications from EC events once A4 works. | Gives the numbers to judge A3, A6 and A7 by. |
 | B3 | **Power and volume buttons.** Power button through PM1 (A4). Volume and the Windows button are `MSHW0028` on the Lynx Point GPIO controller (`INT33C7`): needs a small GPIO driver with interrupts (A1). | |
 | B4 | **Shutdown.** Test plain `shutdown` (S5). | Untested since the SLP_TYP fix. |
@@ -124,7 +129,9 @@ tests.
 - It enumerates only after `mrvl8897d` downloads `pcie8897_uapsta.bin`, so
   Bluetooth depends on the Wi-Fi driver having started, even with no Wi-Fi
   network configured. Today `mrvl8897d` exits early in that case.
-- The chip is Bluetooth 4.0 dual mode: classic (BR/EDR) and Low Energy.
+- The controller reports HCI version 8 (Bluetooth 4.2), manufacturer 72
+  (Marvell), dual mode: classic (BR/EDR) and Low Energy, central and
+  peripheral roles (Linux `bluetoothctl show`, 2026-11-11).
 
 ### What each goal needs
 
@@ -264,8 +271,8 @@ is tested on the SP3. The Proxmox host stays off limits.
 6. **G3 → G7** (3D), the longest stretch.
 7. **B5, B6, C6, E, F** as they become the most annoying thing left.
 
-What needs the user rather than code: B1 (a Linux boot and closing the
-cover), B6 (how to share the SSD with linux-host), and pairing tests in C2–C6
+What needs the user rather than code: B1 (closing the cover once under
+the new Redox image), B6 (how to share the SSD with linux-host), and pairing tests in C2–C6
 (the devices to pair).
 
 ## 9. Stale statements in the older notes
