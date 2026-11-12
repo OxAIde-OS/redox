@@ -231,7 +231,7 @@ Missing pieces to add to the shim plan, in the order they will bite:
 | Step | What | Test |
 |---|---|---|
 | G1 | **Done 2026-11-12:** all 394 files (drm, i915, TTM, LinuxKPI runtime) compile; `link.sh` lists 490 undefined symbols in `backend-symbols.txt` | host |
-| G2 | Backend, working down `backend-symbols.txt`: malloc, locks, sleep / wakeup, callout, taskqueue, time, mini newbus, pcid, physmap, own dma-fence/dma-resv. Needs A2 or it inherits the lost-wakeup bug. | QEMU unit tests without a GPU |
+| G2 | **Core done 2026-11-12** (sync, callout, taskqueue, threads, newbus, uma; lkpi-test 200 stress rounds clean on QEMU). Rest, working down `backend-symbols.txt`: malloc, locks, sleep / wakeup, callout, taskqueue, time, mini newbus, pcid, physmap, own dma-fence/dma-resv. Needs A2 or it inherits the lost-wakeup bug. | QEMU unit tests without a GPU |
 | G3 | **Page allocator.** A way to get many single pages with physical addresses and no contiguity requirement, and to map them into another process. Probably a kernel or `memory` scheme addition. Without it GEM cannot work. | QEMU |
 | G4 | First hardware milestone: i915 probe, forcewake, register reads | SP3 (Haswell, no firmware needed); gpu-host needs `force_probe` and DMC firmware |
 | G5 | GEM and the ring: GGTT, legacy ring submission, one hand-built batch; MSI for completion. **Go / no-go:** if this is not reached after roughly six weeks of shim work, switch to the `MESA-PORT.md` spike. | SP3 only |
