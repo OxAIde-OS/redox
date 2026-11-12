@@ -1,0 +1,395 @@
+diff --git a/src/arch/x86_shared/device/ioapic.rs b/src/arch/x86_shared/device/ioapic.rs
+index 25fa18d8..3e580cad 100644
+--- a/src/arch/x86_shared/device/ioapic.rs
++++ b/src/arch/x86_shared/device/ioapic.rs
+@@ -1,4 +1,8 @@
+-use core::{cell::SyncUnsafeCell, fmt, ptr};
++use core::{
++    cell::SyncUnsafeCell,
++    fmt, ptr,
++    sync::atomic::{AtomicU32, Ordering},
++};
+ 
+ use alloc::vec::Vec;
+ use spin::Mutex;
+@@ -6,8 +10,10 @@ use spin::Mutex;
+ use super::{local_apic::ApicId, pic};
+ use crate::{
+     acpi::madt::{self, Madt, MadtEntry, MadtIntSrcOverride, MadtIoApic},
+-    arch::{cpuid::cpuid, interrupt::irq},
++    arch::{cpuid::cpuid, idt, interrupt::irq},
++    cpu_set::LogicalCpuId,
+     memory::{map_device_memory, PhysicalAddress},
++    syscall::error::{Error, Result, EBUSY, ENOENT, ENOSPC},
+ };
+ 
+ pub struct IoApicRegs {
+@@ -45,14 +51,16 @@ impl IoApicRegs {
+         self.read_reg(0x01)
+     }
+     pub fn read_ioredtbl(&mut self, idx: u8) -> u64 {
+-        assert!(idx < 24);
++        // IOREDTBL n is at register 0x10 + 2n, so at most 120 entries (the SP3 has 40).
++        assert!(idx < 120);
+         let lo = self.read_reg(0x10 + idx * 2);
+         let hi = self.read_reg(0x10 + idx * 2 + 1);
+ 
+         u64::from(lo) | (u64::from(hi) << 32)
+     }
+     pub fn write_ioredtbl(&mut self, idx: u8, value: u64) {
+-        assert!(idx < 24);
++        // IOREDTBL n is at register 0x10 + 2n, so at most 120 entries (the SP3 has 40).
++        assert!(idx < 120);
+ 
+         let lo = value as u32;
+         let hi = (value >> 32) as u32;
+@@ -297,15 +305,6 @@ pub unsafe fn init() {
+                 // TODO: Parse MP tables too.
+                 None => return,
+             };
+-            // FLAG_PCAT means a PC-AT dual-8259 is wired up. QEMU q35 sets it,
+-            // and `pic::init` already uses that controller. Masking it here and
+-            // taking the I/O APIC would change EOI for every IRQ on that machine.
+-            // Cloud Hypervisor has no 8259 and leaves the flag clear.
+-            if madt.flags & madt::FLAG_PCAT != 0 {
+-                println!("PC-AT 8259 present, keeping PIC.");
+-                return;
+-            }
+-
+             // find all I/O APICs (usually one).
+ 
+             for entry in madt.iter() {
+@@ -315,6 +314,26 @@ pub unsafe fn init() {
+                     _ => (),
+                 }
+             }
++            BSP_APIC_ID.store(bsp_apic_id.get(), Ordering::Relaxed);
++
++            // FLAG_PCAT means a PC-AT dual-8259 is wired up. QEMU q35 sets it,
++            // and `pic::init` already uses that controller. Masking it here and
++            // taking the I/O APIC would change EOI for every IRQ on that machine.
++            // Cloud Hypervisor has no 8259 and leaves the flag clear.
++            //
++            // The I/O APICs are still recorded: GSIs above 15 (PCI INTx, ACPI
++            // devices such as I2C HID) exist only there and are routed on demand
++            // by `route_gsi`, next to the 8259 handling IRQs 0-15.
++            if madt.flags & madt::FLAG_PCAT != 0 {
++                for apic in ioapics() {
++                    println!(
++                        "PC-AT 8259 present, keeping PIC; I/O APIC GSI {}-{} for routed GSIs.",
++                        apic.gsi_start,
++                        apic.gsi_start + u32::from(apic.count) - 1
++                    );
++                }
++                return;
++            }
+         }
+ 
+         if ioapics().is_empty() {
+@@ -419,6 +438,141 @@ fn find_ioapic(gsi: u32) -> Option<&'static IoApic> {
+         .find(|apic| gsi >= apic.gsi_start && gsi < apic.gsi_start + u32::from(apic.count))
+ }
+ 
++/// Local APIC ID that routed GSIs are delivered to (the BSP, like the legacy IRQs).
++static BSP_APIC_ID: AtomicU32 = AtomicU32::new(0);
++
++/// IRQ number (vector - 32) -> routed GSI, for the interrupt path. 0 means not routed;
++/// otherwise bits 0..30 hold GSI + 1 and bit 31 is set for level-triggered lines.
++static ROUTE_OF_IRQ: [AtomicU32; 224] = [const { AtomicU32::new(0) }; 224];
++const ROUTE_LEVEL: u32 = 1 << 31;
++
++struct GsiRoute {
++    gsi: u32,
++    irq: u8,
++    level: bool,
++    active_low: bool,
++    users: usize,
++}
++static GSI_ROUTES: Mutex<Vec<GsiRoute>> = Mutex::new(Vec::new());
++
++/// The legacy IRQ (0-15) that `init` or the 8259 already handles for this GSI, if any.
++pub fn legacy_irq_for_gsi(gsi: u32) -> Option<u8> {
++    if let Some(over) = src_overrides().iter().find(|over| over.gsi == gsi) {
++        return Some(over.bus_irq);
++    }
++    // An identity-mapped ISA IRQ, unless an override moved that ISA IRQ elsewhere.
++    let irq = u8::try_from(gsi).ok().filter(|&irq| irq < 16)?;
++    if get_override(irq).is_some() {
++        return None;
++    }
++    Some(irq)
++}
++
++/// Route a GSI to a free vector on the BSP and return its IRQ number (vector - 32).
++/// Several openers of the same GSI share the route if they agree on trigger and polarity.
++pub fn route_gsi(gsi: u32, level: bool, active_low: bool) -> Result<u8> {
++    let mut routes = GSI_ROUTES.lock();
++    if let Some(route) = routes.iter_mut().find(|route| route.gsi == gsi) {
++        if route.level != level || route.active_low != active_low {
++            return Err(Error::new(EBUSY));
++        }
++        route.users += 1;
++        return Ok(route.irq);
++    }
++    let apic = find_ioapic(gsi).ok_or(Error::new(ENOENT))?;
++    let bsp = LogicalCpuId::BSP;
++    let irq = (16..224u16)
++        .map(|irq| irq as u8)
++        .find(|&irq| !idt::is_reserved(bsp, irq + 32))
++        .ok_or(Error::new(ENOSPC))?;
++    idt::set_reserved(bsp, irq + 32, true);
++    ROUTE_OF_IRQ[usize::from(irq)].store(
++        (gsi + 1) | if level { ROUTE_LEVEL } else { 0 },
++        Ordering::SeqCst,
++    );
++    apic.map(
++        (gsi - apic.gsi_start) as u8,
++        MapInfo {
++            dest: ApicId::new(BSP_APIC_ID.load(Ordering::Relaxed)),
++            dest_mode: DestinationMode::Physical,
++            delivery_mode: DeliveryMode::Fixed,
++            mask: false,
++            polarity: if active_low {
++                ApicPolarity::ActiveLow
++            } else {
++                ApicPolarity::ActiveHigh
++            },
++            trigger_mode: if level {
++                ApicTriggerMode::Level
++            } else {
++                ApicTriggerMode::Edge
++            },
++            vector: irq + 32,
++        },
++    );
++    info!(
++        "GSI {} ({}, active {}) routed to IRQ {} (vector {})",
++        gsi,
++        if level { "level" } else { "edge" },
++        if active_low { "low" } else { "high" },
++        irq,
++        irq + 32
++    );
++    routes.push(GsiRoute {
++        gsi,
++        irq,
++        level,
++        active_low,
++        users: 1,
++    });
++    Ok(irq)
++}
++
++/// Drop one user of a route made by `route_gsi`; the last one masks the line and frees the vector.
++pub fn unroute_gsi(irq: u8) {
++    let mut routes = GSI_ROUTES.lock();
++    let Some(pos) = routes.iter().position(|route| route.irq == irq) else {
++        return;
++    };
++    routes[pos].users -= 1;
++    if routes[pos].users > 0 {
++        return;
++    }
++    let route = routes.remove(pos);
++    if let Some(apic) = find_ioapic(route.gsi) {
++        apic.set_mask(route.gsi, true);
++    }
++    ROUTE_OF_IRQ[usize::from(irq)].store(0, Ordering::SeqCst);
++    idt::set_reserved(LogicalCpuId::BSP, irq + 32, false);
++}
++
++/// Interrupt path for IRQs 16 and up: a routed level-triggered GSI is masked until the
++/// IRQ scheme user acknowledges it, or it would fire again right after the EOI.
++pub fn mask_routed_level(irq: u8) {
++    let route = ROUTE_OF_IRQ
++        .get(usize::from(irq))
++        .map_or(0, |r| r.load(Ordering::Relaxed));
++    if route & ROUTE_LEVEL != 0 {
++        let gsi = (route & !ROUTE_LEVEL) - 1;
++        if let Some(apic) = find_ioapic(gsi) {
++            apic.set_mask(gsi, true);
++        }
++    }
++}
++
++/// Counterpart of `mask_routed_level`, called on acknowledge.
++pub fn unmask_routed_level(irq: u8) {
++    let route = ROUTE_OF_IRQ
++        .get(usize::from(irq))
++        .map_or(0, |r| r.load(Ordering::Relaxed));
++    if route & ROUTE_LEVEL != 0 {
++        let gsi = (route & !ROUTE_LEVEL) - 1;
++        if let Some(apic) = find_ioapic(gsi) {
++            apic.set_mask(gsi, false);
++        }
++    }
++}
++
+ pub unsafe fn mask(irq: u8) {
+     let gsi = resolve(irq);
+     let apic = match find_ioapic(gsi) {
+diff --git a/src/arch/x86_shared/idt.rs b/src/arch/x86_shared/idt.rs
+index d5f45e13..30390998 100644
+--- a/src/arch/x86_shared/idt.rs
++++ b/src/arch/x86_shared/idt.rs
+@@ -46,13 +46,15 @@ impl Idt {
+ 
+     #[inline]
+     pub(crate) fn set_reserved(&mut self, index: u8, reserved: bool) {
+-        let bit = 1 << (index % 32);
++        // Was `1 << bit` on top of the shift below, which set the wrong bits for any
++        // vector past the first five of each word (IPIs and MSI reservations lost).
++        let bit = 1u32 << (index % 32);
+         let word = &mut self.reservations[usize::from(index / 32)];
+ 
+         if reserved {
+-            *word |= 1 << bit;
++            *word |= bit;
+         } else {
+-            *word &= !(1 << bit);
++            *word &= !bit;
+         }
+     }
+ }
+diff --git a/src/arch/x86_shared/interrupt/irq.rs b/src/arch/x86_shared/interrupt/irq.rs
+index 2d5a928e..1106425c 100644
+--- a/src/arch/x86_shared/interrupt/irq.rs
++++ b/src/arch/x86_shared/interrupt/irq.rs
+@@ -108,6 +108,10 @@ pub unsafe fn acknowledge(irq: usize) {
+                 }
+             }
+         }
++        // GSIs routed through the scheme (`gsi-N`) are I/O APIC lines in either mode.
++        if (16..224).contains(&irq) {
++            ioapic::unmask_routed_level(irq as u8);
++        }
+     }
+ }
+ 
+@@ -358,7 +362,11 @@ interrupt_error!(generic_irq, |_stack, code| {
+     // The reason why 128 is subtracted and added from the code, is that PUSH imm8 sign-extends the
+     // value, and the longer PUSH imm32 would make the generic_interrupts table twice as large
+     // (containing lots of useless NOPs).
+-    irq_trigger((code as i32).wrapping_add(128) as u8, &mut token);
++    let irq = (code as i32).wrapping_add(128) as u8;
++    // A routed level-triggered GSI stays asserted until the driver services the device:
++    // mask it before the EOI, `acknowledge` unmasks it. MSI and edge lines are untouched.
++    ioapic::mask_routed_level(irq);
++    irq_trigger(irq, &mut token);
+ 
+     unsafe { lapic_eoi() };
+ });
+diff --git a/src/scheme/irq.rs b/src/scheme/irq.rs
+index daedb374..d740f87a 100644
+--- a/src/scheme/irq.rs
++++ b/src/scheme/irq.rs
+@@ -83,6 +83,8 @@ enum Handle {
+         ack: AtomicUsize,
+         irq: u8,
+         reservation: Option<IrqReservation>,
++        /// Opened as `gsi-N`: drop the I/O APIC route on close.
++        routed: bool,
+     },
+     Avail(LogicalCpuId),
+     TopLevel,
+@@ -154,6 +156,7 @@ impl IrqScheme {
+                         ack: AtomicUsize::new(0),
+                         irq: irq_number,
+                         reservation: None,
++                        routed: false,
+                     },
+                     InternalFlags::empty(),
+                 )
+@@ -181,6 +184,7 @@ impl IrqScheme {
+                         ack: AtomicUsize::new(0),
+                         irq: irq_number,
+                         reservation,
++                        routed: false,
+                     },
+                     InternalFlags::empty(),
+                 )
+@@ -190,6 +194,45 @@ impl IrqScheme {
+         )
+     }
+ 
++    /// `gsi-N[?opt,opt]`, opt one of `level`, `edge`, `low`, `high` (default: `level,low`,
++    /// as for PCI INTx and most ACPI device interrupts). GSIs that are legacy IRQs give the
++    /// legacy handle; others are routed through the I/O APIC to a free BSP vector, shared
++    /// with other openers that ask for the same trigger and polarity.
++    #[cfg(any(target_arch = "x86", target_arch = "x86_64"))]
++    fn open_gsi(spec: &str) -> Result<(Handle, InternalFlags)> {
++        use crate::arch::device::ioapic;
++
++        let (num, opts) = spec.split_once('?').unwrap_or((spec, ""));
++        let gsi = u32::from_str(num).or(Err(Error::new(ENOENT)))?;
++        let (mut level, mut active_low) = (true, true);
++        for opt in opts.split(',').filter(|o| !o.is_empty()) {
++            match opt {
++                "level" => level = true,
++                "edge" => level = false,
++                "low" => active_low = true,
++                "high" => active_low = false,
++                _ => return Err(Error::new(EINVAL)),
++            }
++        }
++        let (irq, routed) = match ioapic::legacy_irq_for_gsi(gsi) {
++            Some(irq) => (irq, false),
++            None => (ioapic::route_gsi(gsi, level, active_low)?, true),
++        };
++        Ok((
++            Handle::Irq {
++                ack: AtomicUsize::new(0),
++                irq,
++                reservation: None,
++                routed,
++            },
++            InternalFlags::empty(),
++        ))
++    }
++    #[cfg(not(any(target_arch = "x86", target_arch = "x86_64")))]
++    fn open_gsi(_spec: &str) -> Result<(Handle, InternalFlags)> {
++        Err(Error::new(ENOENT))
++    }
++
+     #[cfg(dtb)]
+     unsafe fn open_phandle_irq(
+         flags: usize,
+@@ -234,6 +277,7 @@ impl IrqScheme {
+                         ack: AtomicUsize::new(0),
+                         irq: irq_number,
+                         reservation,
++                        routed: false,
+                     },
+                     InternalFlags::empty(),
+                 )
+@@ -306,6 +350,8 @@ impl crate::scheme::KernelScheme for IrqScheme {
+             (Handle::TopLevel, InternalFlags::POSITIONED)
+         } else if path_str == "bsp" {
+             (Handle::Bsp, InternalFlags::empty())
++        } else if let Some(gsi_str) = path_str.strip_prefix("gsi-") {
++            Self::open_gsi(gsi_str)?
+         } else if let Some(path_str) = path_str.strip_prefix("cpu-") {
+             let cpu_id = u8::from_str_radix(&path_str[..2], 16).or(Err(Error::new(ENOENT)))?;
+             let path_str = path_str[2..].trim_end_matches('/');
+@@ -350,6 +396,7 @@ impl crate::scheme::KernelScheme for IrqScheme {
+                         ack: AtomicUsize::new(0),
+                         irq: plain_irq_number,
+                         reservation: None,
++                        routed: false,
+                     },
+                     InternalFlags::empty(),
+                 )
+@@ -472,6 +519,13 @@ impl crate::scheme::KernelScheme for IrqScheme {
+         {
+             set_reserved(reservation.cpu_id, reservation.index, false);
+         }
++        #[cfg(any(target_arch = "x86", target_arch = "x86_64"))]
++        if let Handle::Irq {
++            irq, routed: true, ..
++        } = handle
++        {
++            crate::arch::device::ioapic::unroute_gsi(irq);
++        }
+         Ok(())
+     }
+     fn kwrite(

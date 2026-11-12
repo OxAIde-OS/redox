@@ -20,7 +20,7 @@ Effort figures are rough guesses for planning, not commitments.
 
 | Area | State on the real SP3 | Still to do |
 |---|---|---|
-| Boot | Live ISO from USB, remote reboot works | Install to SSD, `shutdown` (S5) untested |
+| Boot | Live ISO from USB, remote reboot works | Install to SSD |
 | USB (xhcid) | Works, Type Cover hot attach fixed | **Polls** (one busy core), boot stall still seen, hub hot-swap storm |
 | Keyboard / touchpad | Works | Precision touchpad mode, gestures |
 | Touch screen + pen | Works (`i2chidd`, 2026-11-11) | **Polls** (~20% of a core), single touch, no pressure |
@@ -94,10 +94,10 @@ controllers, MEI and the Wi-Fi card all use MSI.
 
 | Step | What | Test | Effort |
 |---|---|---|---|
-| A1 | **Kernel: GSI interrupts.** Extend the irq scheme so a driver can open any GSI with trigger and polarity (for example `/scheme/irq/gsi-34?level,low`). Allocate a vector, program the IOAPIC entry, mask on delivery for level-triggered lines, unmask on acknowledge. Allow several openers of one line (IRQ 7 is shared by both I2C controllers). Print the IOAPIC entry count at boot and confirm it covers GSI 34 on the SP3. Ships as a kernel patch file like the others. | QEMU (a level-triggered device), then SP3 | 1–2 weeks |
+| A1 | **Kernel: GSI interrupts.** Extend the irq scheme so a driver can open any GSI with trigger and polarity (for example `/scheme/irq/gsi-34?level,low`). Allocate a vector, program the IOAPIC entry, mask on delivery for level-triggered lines, unmask on acknowledge. Allow several openers of one line (IRQ 7 is shared by both I2C controllers). Print the IOAPIC entry count at boot and confirm it covers GSI 34 on the SP3. Ships as a kernel patch file like the others. **Done in QEMU 2026-11-12** (`recipes/core/kernel/gsi-irq-scheme.patch`): `/scheme/irq/gsi-N?level|edge,low|high` (default level,low); GSIs that are legacy IRQs return the legacy handle; IOAPICs are recorded even when the 8259 stays in charge (PCAT, QEMU and probably the SP3); shared routes are reference-counted; the redirection index limit is 120, not 24; also fixes the IDT `set_reserved` double shift that lost IPI and MSI vector reservations. Test: `pciprobe --edu-irq` with `-device edu` passes. SP3 check comes with A6. | QEMU (a level-triggered device), then SP3 | 1–2 weeks |
 | A2 | **Kernel: lost wakeup root cause.** Reproduce with `futex-stress` and `hubtest.sh`, trace timer arming against context switch. Remove the workarounds only after a week of clean runs. | QEMU | unknown; time-box 1 week, then keep workarounds |
 | A3 | **xhcid on MSI.** Remove the forced polling, make the event-ring acknowledge path work, keep polling as a fallback flag. Expect the busy core to go away. | QEMU `multitest.sh`, then SP3 | 1 week |
-| A4 | **acpid: ACPI mode and SCI.** ACPI_ENABLE at start is done (2026-11-11). Still to do: handle the SCI (IRQ 9): PM1 status (power button), GPE dispatch to `_Lxx`/`_Exx`, EC GPE `0x38` in place of the 200 ms poll. Run `_REG` for the EC. | SP3 only (QEMU for the generic path) | 1–2 weeks |
+| A4 | **acpid: ACPI mode and SCI.** ACPI_ENABLE at start is done (2026-11-11). Still to do: handle the SCI (IRQ 9): PM1 status (power button), GPE dispatch to `_Lxx`/`_Exx`, EC GPE `0x38` in place of the 200 ms poll. `_INI`/`_REG` now run (base `49cf961a`, `08ecad6f`). The lid still gives no EC event under Redox: see SP3-HANDOFF.md 2026-11-12. | SP3 only (QEMU for the generic path) | 1–2 weeks |
 | A5 | **acpid: device resources.** Parse `_CRS` (memory, interrupt, I2C address) and expose it, so `i2chidd` stops hard-coding `0xFE105000` / `0x60` / GSI 34. Fix whatever makes `I2C1._PS0` fail with "Invalid argument". | SP3 | 1 week |
 | A6 | **i2chidd on interrupts.** Wait on GSI 34 instead of polling; use the controller interrupt (IRQ 7) inside transfers instead of spinning. | SP3 | days, after A1 |
 | A7 | **Kernel idle.** Deeper C-states with `mwait` (from `_CST`), measured with the battery numbers from B2. | SP3 | 1 week, optional until battery matters |
@@ -113,7 +113,7 @@ tests.
 | B1 | **Lid source: answered 2026-11-11.** Under Linux the lid comes through the EC: GPE `0x38` fires on close and on open and `LID0` changes state (`sp3-logs/linux-lid-irq-bt-2026-11-11.txt`). So `_Q36`/`_Q37` are the right path. The DSDT has no EC "enable events" step. The 2026-11-11 Redox test could not tell "no event" from "acpid ran the query and it failed silently" (failures were logged at debug level). acpid now enables ACPI mode at start and logs every EC query and failure (base, 2026-11-11). **Next: boot that image, close the cover, read `EC event` lines in the log.** | Needs the user at the SP3 under Redox. |
 | B2 | **Battery and AC.** Evaluate `BAT0._BST/_BIX` and `AC0._PSR` through acpid; a `/scheme/power` (or a file under `/scheme/acpi`) with percent, state, rate; notifications from EC events once A4 works. | Gives the numbers to judge A3, A6 and A7 by. |
 | B3 | **Power and volume buttons.** Power button through PM1 (A4). Volume and the Windows button are `MSHW0028` on the Lynx Point GPIO controller (`INT33C7`): needs a small GPIO driver with interrupts (A1). | |
-| B4 | **Shutdown.** Test plain `shutdown` (S5). | Untested since the SLP_TYP fix. |
+| B4 | **Shutdown.** ~~Test plain `shutdown` (S5).~~ Done: the user confirmed 2026-11-12 that `shutdown` powers the SP3 off. | Done. |
 | B5 | **"Sleep".** The SP3 has no S3. Realistic first version: panel and backlight off, Wi-Fi power save, USB selective suspend off, CPUs in the deepest C-state, wake on power button or cover. | After A4, A7, B1. |
 | B6 | **Install to the SSD.** Put `usbscsid` in the initfs or add an installer that writes a RedoxFS partition; decide the layout with the user because linux-host lives there. Persistent SSH host keys come with it. | Ask the user before touching the SSD. |
 | B7 | **Brightness keys** on the Type Cover → `backlight +N/-N`. | Small. |
