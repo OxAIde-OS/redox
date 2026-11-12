@@ -4,7 +4,7 @@ S=${SP3_WORK:-/tmp/sp3-work}
 ISO=$S/flash.iso
 # Hub port varies with the slot used: check `ls /scheme | grep disk`.
 DEV=${SP3_DISK:-/scheme/disk.usb-usb.pci-0000-00-14.0_xhci+10.2-scsi/0}
-SSH="ssh -o UserKnownHostsFile=$S/khsp3 -o ConnectTimeout=10 -o BatchMode=yes root@192.0.2.234"
+SSH="ssh -o UserKnownHostsFile=${SP3_KH:-$S/khsp3} -o ConnectTimeout=10 -o BatchMode=yes root@${SP3_HOST:-192.0.2.234}"
 first=${1:-0}; last=${2:-15}
 for i in $(seq $first $last); do
     t=$(date +%s)
