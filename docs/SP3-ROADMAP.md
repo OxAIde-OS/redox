@@ -39,8 +39,8 @@ Effort figures are rough guesses for planning, not commitments.
 | Lid | **Works (2026-11-13)**: acpid wakes the EC with a Burst Enable at start; i915d turns the backlight off on close | — |
 | Audio | `ihdad` disabled (stalls on ALC288) | Everything |
 | GPU | **i915d (LinuxKPI + drm-kmod i915) drives the panel at boot (2026-11-13)**: consoles and orbital on i915, llvmpipe for GL | vblank flips, dma-buf, 3D (Mesa crocus), see `SP3-GPU-HANDOFF.md` |
-| Bluetooth | Nothing | Everything (controller found, see §5) |
-| Battery / power button / sleep | Power button press+release shuts down (2026-11-13, needs the next image); EC battery events arrive | Battery readout (B2); no S3 on this firmware, only modern standby |
+| Bluetooth | **Controller enumerates (port 6) and answers HCI** (`btusbd --probe`, 2026-11-13); cameras (UVC) on ports 7/8 | Host stack (§5) |
+| Battery / power button / sleep | **`battery` works (2026-11-13)**: AC state, BAT0 percent/state/power/voltage via acpid (needed fixes in the vendored AML interpreter and acpid's EC handler); power button press+release shuts down | Battery in the GUI; no S3 on this firmware, only modern standby |
 | Cameras, sensors | Nothing | Optional |
 
 ## 2. Gaps found in the existing notes
