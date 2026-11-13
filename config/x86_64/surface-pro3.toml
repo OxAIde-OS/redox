@@ -21,8 +21,9 @@ bootloader = "source"
 
 # Patched: PCI IDs of i915d's render node (/dev/dri/renderD128) for Mesa
 libdrm = "source"
-# OpenGL (software llvmpipe for now) and demos to measure it
-mesa = {}
+# OpenGL: llvmpipe, plus crocus (Haswell) and iris (Gen12) on i915d's
+# render node (built from source with the recipe's gallium-drivers)
+mesa = "source"
 mesa-glu = {}
 gears = {}
 osdemo = {}

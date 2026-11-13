@@ -1,0 +1,16 @@
+diff --git a/include/drm-uapi/sync_file.h b/include/drm-uapi/sync_file.h
+index 7ede34e12..7dcc68757 100644
+--- a/include/drm-uapi/sync_file.h
++++ b/include/drm-uapi/sync_file.h
+@@ -21,7 +21,11 @@
+ 
+ #include <stdint.h>
+ #include <sys/types.h>
++#if defined(__redox__)
++#include <sys/ioctl.h>
++#else
+ #include <sys/ioccom.h>
++#endif
+ 
+ typedef int8_t   __s8;
+ typedef uint8_t  __u8;
