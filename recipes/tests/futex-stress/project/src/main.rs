@@ -413,6 +413,64 @@ extern "C" {
     fn libc_pipe(fds: *mut i32) -> i32;
 }
 
+/// Threads loop on very short sleeps (default 10 us, i915's usleep_range in a
+/// port detect loop) while busy threads keep the CPUs loaded. On the Surface
+/// Pro 3 one such nanosleep never returned. A sleeper with no progress for
+/// over 2 s is reported as STUCK (once per sleeper).
+fn microsleep(secs: u64, sleepers: usize, us: u64, busy: usize) {
+    use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
+    use std::sync::Arc;
+    let start = Instant::now();
+    let stop = Arc::new(AtomicBool::new(false));
+    let progress: Arc<Vec<AtomicU64>> = Arc::new((0..sleepers).map(|_| AtomicU64::new(0)).collect());
+    let iters: Arc<Vec<AtomicU64>> = Arc::new((0..sleepers).map(|_| AtomicU64::new(0)).collect());
+    for i in 0..sleepers {
+        let (progress, iters, stop) = (Arc::clone(&progress), Arc::clone(&iters), Arc::clone(&stop));
+        thread::spawn(move || {
+            while !stop.load(Ordering::Relaxed) {
+                thread::sleep(Duration::from_micros(us));
+                iters[i].fetch_add(1, Ordering::Relaxed);
+                progress[i].store(start.elapsed().as_millis() as u64, Ordering::Relaxed);
+            }
+        });
+    }
+    for _ in 0..busy {
+        let stop = Arc::clone(&stop);
+        thread::spawn(move || {
+            let mut x = 0u64;
+            while !stop.load(Ordering::Relaxed) {
+                for k in 0..10_000 {
+                    x = x.wrapping_mul(6364136223846793005).wrapping_add(k);
+                }
+                std::hint::black_box(x);
+            }
+        });
+    }
+    let mut stuck = vec![false; sleepers];
+    let mut stuck_total = 0;
+    while start.elapsed() < Duration::from_secs(secs) {
+        thread::sleep(Duration::from_millis(250));
+        let now = start.elapsed().as_millis() as u64;
+        for i in 0..sleepers {
+            let last = progress[i].load(Ordering::Relaxed);
+            if now > 2000 && now.saturating_sub(last) > 2000 && !stuck[i] {
+                stuck[i] = true;
+                stuck_total += 1;
+                println!(
+                    "microsleep: sleeper {i} STUCK ({} ms without progress, {} iterations)",
+                    now - last,
+                    iters[i].load(Ordering::Relaxed)
+                );
+            }
+        }
+    }
+    stop.store(true, Ordering::Relaxed);
+    let total: u64 = iters.iter().map(|c| c.load(Ordering::Relaxed)).sum();
+    println!(
+        "RESULT microsleep {us}us sleepers={sleepers} busy={busy} secs={secs}: {total} sleeps, {stuck_total} stuck"
+    );
+}
+
 fn main() {
     if env::args().nth(1).as_deref() == Some("readsleep") {
         let secs = env::args().nth(2).and_then(|a| a.parse().ok()).unwrap_or(20);
@@ -425,6 +483,11 @@ fn main() {
         let n = env::args().nth(3).and_then(|a| a.parse().ok()).unwrap_or(8);
         forksleep(secs, n);
         return;
+    }
+    if env::args().nth(1).as_deref() == Some("microsleep") {
+        let arg = |n: usize, d: u64| env::args().nth(n).and_then(|a| a.parse().ok()).unwrap_or(d);
+        microsleep(arg(2, 60), arg(3, 8) as usize, arg(4, 10), arg(5, 2) as usize);
+        std::process::exit(0);
     }
     if env::args().nth(1).as_deref() == Some("timers") {
         let secs = env::args().nth(2).and_then(|a| a.parse().ok()).unwrap_or(15);
