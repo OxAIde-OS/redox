@@ -365,3 +365,129 @@ requires_weak 30_console.target 20_orbital
 inputd -A 3
 """
 
+
+# Diagnostic snapshot to the boot stick (tools/sp3/sp3-diag; keep in sync).
+[[files]]
+path = "/usr/bin/sp3-diag"
+mode = 0o755
+data = '''
+#!/usr/bin/bash
+# sp3-diag: save a diagnostic snapshot from a running Redox to the boot stick.
+#
+# Run as root on the SP3 when something is wrong (network gone, display
+# stuck, ...), BEFORE rebooting: Redox runs from RAM and loses its logs on
+# reboot. The snapshot goes to the raw stick at 2 GiB, past the 1 GiB live
+# image, so it survives reboots and reflashes (the flasher writes only the
+# first 1 GiB). Read it back with tools/sp3/read-diag.sh.
+#
+#   sp3-diag            collect and write
+#   sp3-diag --stdout   collect and print (no stick write)
+#
+# Redox has no sed/awk/timeout, and bash globs do not expand inside /scheme,
+# so this lists with ls and times commands out itself: a stuck scheme must
+# not hang the script that is meant to diagnose it.
+set -u
+
+out=/tmp/sp3-diag.txt
+: > "$out"
+T=15
+
+# Run "$@" with output appended to $out; give up on it after $T seconds.
+# Polls instead of `wait`: a command blocked in a stuck scheme call may not
+# die from a signal, and the script must go on regardless.
+t() {
+    "$@" >> "$out" 2>&1 &
+    local p=$! i
+    for ((i = 0; i < T * 4; i++)); do
+        kill -0 "$p" 2>/dev/null || return 0
+        sleep 0.25
+    done
+    kill -9 "$p" 2>/dev/null
+    echo "[gave up after ${T}s: $*]" >> "$out"
+}
+section() { printf '\n===== %s =====\n' "$1" >> "$out"; }
+dump() { section "$1"; t cat "$1"; }
+# ls (one name per line), with the same timeout.
+lst() {
+    : > /tmp/sp3-diag.ls
+    ls "$1" > /tmp/sp3-diag.ls 2>/dev/null &
+    local p=$! i
+    for ((i = 0; i < T * 4; i++)); do
+        kill -0 "$p" 2>/dev/null || break
+        sleep 0.25
+    done
+    kill -9 "$p" 2>/dev/null
+    cat /tmp/sp3-diag.ls
+}
+
+section "sp3-diag $(date 2>/dev/null)"
+section ps; t ps
+dump /scheme/sys/log
+for cat in $(lst /scheme/logging); do
+    for f in $(lst "/scheme/logging/$cat"); do
+        p="/scheme/logging/$cat/$f"
+        case "$f" in
+            *.ansi.log) ;;
+            *.log) dump "$p" ;;
+            *) for g in $(lst "$p"); do case "$g" in *.ansi.log) ;; *.log) dump "$p/$g" ;; esac; done ;;
+        esac
+    done
+done
+
+section "network config"
+for i in $(lst /scheme/netcfg/ifaces); do
+    for f in addr/list mac; do
+        printf '%s %s: ' "$i" "$f" >> "$out"; t cat "/scheme/netcfg/ifaces/$i/$f"; echo >> "$out"
+    done
+done
+printf 'nameserver: ' >> "$out"; t cat /scheme/netcfg/resolv/nameserver
+# Routes into a file (no process substitution on Redox), then into $out.
+: > /tmp/sp3-diag.routes
+out_save=$out; out=/tmp/sp3-diag.routes; T=5 t cat /scheme/netcfg/route/list; out=$out_save
+printf '\nroutes:\n' >> "$out"; cat /tmp/sp3-diag.routes >> "$out"
+gw=""
+while read -r a b c _; do
+    [ "$a" = default ] && [ "$b" = via ] && gw=$c && break
+done < /tmp/sp3-diag.routes
+[ -n "$gw" ] && { section "ping gateway $gw"; t ping -c 3 "$gw"; }
+section "ping 1.1.1.1"; t ping -c 2 1.1.1.1
+section battery; t battery
+
+if [ "${1:-}" = "--stdout" ]; then
+    cat "$out"
+    exit 0
+fi
+
+# The stick: the USB disk whose partition 2 is the 1 GiB live image.
+stick=""
+# (Redox grep has no ^ anchors; match in bash.)
+for d in $(lst /scheme); do
+    case "$d" in disk.usb*) ;; *) continue ;; esac
+    if [ "$(stat -c %s "/scheme/$d/0p2" 2>/dev/null)" = "1070596096" ]; then
+        stick="/scheme/$d/0"
+        break
+    fi
+done
+if [ -z "$stick" ]; then
+    echo "sp3-diag: boot stick not found; snapshot left in $out"
+    exit 1
+fi
+len=$(wc -c < "$out")
+len=${len// /}
+# Header sector: magic and length, padded to 512 bytes; snapshot from byte 512.
+printf 'SP3DIAG1 %012d\n%490s' "$len" "" > /tmp/sp3-diag.img
+cat "$out" >> /tmp/sp3-diag.img
+# Pad to whole sectors: the disk scheme rejects a partial last sector.
+pad=$(( (512 - $(wc -c < /tmp/sp3-diag.img) % 512) % 512 ))
+[ "$pad" -gt 0 ] && head -c "$pad" /dev/zero >> /tmp/sp3-diag.img
+# 2 GiB = 4194304 sectors of 512 bytes. Check by reading back.
+n=$(( ($(wc -c < /tmp/sp3-diag.img) + 511) / 512 ))
+dd if=/tmp/sp3-diag.img of="$stick" bs=512 seek=4194304 conv=notrunc 2>/dev/null
+dd if="$stick" of=/tmp/sp3-diag.chk bs=512 skip=4194304 count=$n 2>/dev/null
+if cmp -s -n "$(wc -c < /tmp/sp3-diag.img)" /tmp/sp3-diag.img /tmp/sp3-diag.chk; then
+    echo "sp3-diag: $len bytes saved to $stick at 2 GiB (read with tools/sp3/read-diag.sh)"
+else
+    echo "sp3-diag: writing to $stick failed; snapshot left in $out"
+    exit 1
+fi
+'''
