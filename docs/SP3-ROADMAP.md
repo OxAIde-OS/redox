@@ -1,5 +1,14 @@
 # Surface Pro 3 on Redox: roadmap to a complete system (2026-11-11)
 
+**Update 2026-11-13:** B1 (lid) and the EC are solved (the EC stays
+silent after a cold boot until the OS's first Burst Enable; acpid now
+sends one). B3's power button works through the EC (`_Q60`/`_Q61`), not
+PM1. The GPU (§6) has i915 KMS running at boot. A2: a short nanosleep in
+i915d never returned once on the SP3; ~41M short sleeps in QEMU (LAPIC and
+PIT ticks) did not reproduce it; an EINTR spin from a stuck signal is the
+other candidate, and the backend now logs one. gpu-host can pass its Alder
+Lake iGPU to a nested Redox VM (vfio, `/dev/vfio/13`).
+
 This is the index for the remaining work. It was written after reading every
 note left so far and checking the open questions against the code and the
 live SP3:
@@ -27,11 +36,11 @@ Effort figures are rough guesses for planning, not commitments.
 | Ethernet (AX88179) | Works | Hotplug after boot |
 | Wi-Fi (88W8897) | Works at boot, MSI driven, ~12 Mbit/s | Runtime switch, reconnect, card reset, 5 GHz scan |
 | Backlight | 60% at boot, `backlight N` | Brightness keys |
-| Lid | **Does not work** (no ACPI event arrives) | Find the source in Linux |
+| Lid | **Works (2026-11-13)**: acpid wakes the EC with a Burst Enable at start; i915d turns the backlight off on close | — |
 | Audio | `ihdad` disabled (stalls on ALC288) | Everything |
-| GPU | GOP framebuffer, llvmpipe | Page flip, 3D |
+| GPU | **i915d (LinuxKPI + drm-kmod i915) drives the panel at boot (2026-11-13)**: consoles and orbital on i915, llvmpipe for GL | vblank flips, dma-buf, 3D (Mesa crocus), see `SP3-GPU-HANDOFF.md` |
 | Bluetooth | Nothing | Everything (controller found, see §5) |
-| Battery / power button / sleep | Nothing | Everything |
+| Battery / power button / sleep | Power button press+release shuts down (2026-11-13, needs the next image); EC battery events arrive | Battery readout (B2); no S3 on this firmware, only modern standby |
 | Cameras, sensors | Nothing | Optional |
 
 ## 2. Gaps found in the existing notes
