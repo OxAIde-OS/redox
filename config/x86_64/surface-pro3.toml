@@ -78,6 +78,12 @@ gid = 74
 home = "/var/lib/sshd"
 shell = "/usr/bin/false"
 
+# i915d (native Intel graphics) starts at boot through pcid-spawner. To keep
+# the firmware framebuffer (vesad) instead, uncomment this and rebuild:
+#[[files]]
+#path = "/etc/i915d.disable"
+#data = ""
+
 [[files]]
 path = "/var/empty"
 data = ""
