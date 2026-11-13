@@ -1,6 +1,6 @@
 diff -ruwN source-old/include/drm/drm.h source/include/drm/drm.h
---- source-old/include/drm/drm.h	2025-06-08 06:27:53.000000000 -0600
-+++ source/include/drm/drm.h	2025-10-30 17:17:33.654234959 -0600
+--- source-old/include/drm/drm.h	2026-11-13 14:00:22.442621052 -0600
++++ source/include/drm/drm.h	2026-11-13 14:00:05.670324162 -0600
 @@ -44,7 +44,11 @@
  #else /* One of the BSDs */
  
@@ -14,8 +14,8 @@ diff -ruwN source-old/include/drm/drm.h source/include/drm/drm.h
  typedef int8_t   __s8;
  typedef uint8_t  __u8;
 diff -ruwN source-old/xf86drm.c source/xf86drm.c
---- source-old/xf86drm.c	2025-06-08 06:27:53.000000000 -0600
-+++ source/xf86drm.c	2025-10-30 17:18:58.374958567 -0600
+--- source-old/xf86drm.c	2026-11-13 14:00:22.442621052 -0600
++++ source/xf86drm.c	2026-11-13 14:00:45.247101852 -0600
 @@ -57,6 +57,19 @@
  #ifdef MAJOR_IN_SYSMACROS
  #include <sys/sysmacros.h>
@@ -66,7 +66,7 @@ diff -ruwN source-old/xf86drm.c source/xf86drm.c
  
      switch (tile_version) {
      case AMD_FMT_MOD_TILE_VER_GFX9:
-@@ -3657,7 +3657,7 @@ static int drmParseSubsystemType(int maj, int min)
+@@ -3634,7 +3657,7 @@
              return DRM_BUS_VIRTIO;
       }
      return subsystem_type;
@@ -75,25 +75,93 @@ diff -ruwN source-old/xf86drm.c source/xf86drm.c
      return DRM_BUS_PCI;
  #else
  #warning "Missing implementation of drmParseSubsystemType"
-@@ -3791,6 +3791,8 @@ static int drmParsePciBusInfo(int maj, int min, drmPciBusInfoPtr info)
+@@ -3717,6 +3740,46 @@
+ }
+ #endif
+ 
++#if defined(__redox__)
++/*
++ * Redox: render nodes are served by GPU daemons (i915d's
++ * /dev/dri/renderD128 -> /scheme/gpu.i915/renderD128). There is no sysfs or
++ * pciconf; ask the driver. relibc reports render nodes as character devices
++ * with makedev(226, N), so maj/min are meaningful for them.
++ */
++struct redox_i915_getparam { int param; int *value; };
++#define REDOX_I915_GETPARAM DRM_IOWR(DRM_COMMAND_BASE + 0x06, struct redox_i915_getparam)
++
++/* An open fd on the render node for maj/min if its driver is i915, or -1. */
++static int redox_open_i915(int maj, int min)
++{
++    char path[64];
++    drmVersionPtr v;
++    int fd, is_i915;
++
++    if (maj != DRM_MAJOR || min < 128)
++        return -1;
++    snprintf(path, sizeof(path), DRM_RENDER_DEV_NAME, DRM_DIR_NAME, min);
++    fd = open(path, O_RDWR | O_CLOEXEC);
++    if (fd < 0)
++        return -1;
++    v = drmGetVersion(fd);
++    is_i915 = v && v->name && strcmp(v->name, "i915") == 0;
++    drmFreeVersion(v);
++    if (!is_i915) {
++        close(fd);
++        return -1;
++    }
++    return fd;
++}
++
++static int redox_i915_param(int fd, int param, int *value)
++{
++    struct redox_i915_getparam gp = { param, value };
++    return drmIoctl(fd, REDOX_I915_GETPARAM, &gp);
++}
++#endif
++
+ static int drmParsePciBusInfo(int maj, int min, drmPciBusInfoPtr info)
+ {
+ #ifdef __linux__
+@@ -3768,6 +3831,16 @@
      return 0;
  #elif defined(__FreeBSD__)
      return get_sysctl_pci_bus_info(maj, min, info);
 +#elif defined(__redox__)
-+    return 0; // FIXME maybe parse DRM_IOCTL_GET_UNIQUE?
++    int fd = redox_open_i915(maj, min);
++
++    memset(info, 0, sizeof(*info));
++    if (fd >= 0) {
++        /* Intel integrated graphics is always 0000:00:02.0. */
++        info->dev = 2;
++        close(fd);
++    }
++    return 0;
  #else
  #warning "Missing implementation of drmParsePciBusInfo"
      return -EINVAL;
-@@ -4000,6 +4002,8 @@ static int drmParsePciDeviceInfo(int maj, int min,
+@@ -3977,6 +4050,21 @@
      device->revision_id = results[0].pc_revid;
  
      return 0;
 +#elif defined(__redox__)
-+    return 0; // FIXME get this info somehow?
++    int fd = redox_open_i915(maj, min);
++    int value = 0;
++
++    memset(device, 0, sizeof(*device));
++    if (fd < 0)
++        return 0;
++    device->vendor_id = 0x8086;
++    if (redox_i915_param(fd, 4 /* I915_PARAM_CHIPSET_ID */, &value) == 0)
++        device->device_id = value;
++    if ((flags & DRM_DEVICE_GET_PCI_REVISION) &&
++        redox_i915_param(fd, 32 /* I915_PARAM_REVISION */, &value) == 0)
++        device->revision_id = value;
++    close(fd);
++    return 0;
  #else
  #warning "Missing implementation of drmParsePciDeviceInfo"
      return -EINVAL;
-@@ -4511,8 +4515,11 @@ process_device(drmDevicePtr *device, const char *d_name,
+@@ -4488,8 +4576,11 @@
      maj = major(sbuf.st_rdev);
      min = minor(sbuf.st_rdev);
  
@@ -106,8 +174,8 @@ diff -ruwN source-old/xf86drm.c source/xf86drm.c
      subsystem_type = drmParseSubsystemType(maj, min);
      if (req_subsystem_type != -1 && req_subsystem_type != subsystem_type)
 diff -ruwN source-old/xf86drm.h source/xf86drm.h
---- source-old/xf86drm.h	2025-06-08 06:27:53.000000000 -0600
-+++ source/xf86drm.h	2025-10-30 17:17:33.655115281 -0600
+--- source-old/xf86drm.h	2026-11-13 14:00:22.442621052 -0600
++++ source/xf86drm.h	2026-11-13 14:00:05.671545737 -0600
 @@ -47,7 +47,7 @@
  #define DRM_MAX_MINOR   64 /* deprecated */
  #endif

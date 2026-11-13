@@ -19,6 +19,8 @@ kernel = "source"
 # Patched: 5 s auto-boot in the resolution menu (unattended reboots)
 bootloader = "source"
 
+# Patched: PCI IDs of i915d's render node (/dev/dri/renderD128) for Mesa
+libdrm = "source"
 # OpenGL (software llvmpipe for now) and demos to measure it
 mesa = {}
 mesa-glu = {}
