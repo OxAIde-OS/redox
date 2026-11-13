@@ -1,9 +1,9 @@
 diff --git a/src/header/sys_ioctl/redox/gpu.rs b/src/header/sys_ioctl/redox/gpu.rs
 new file mode 100644
-index 00000000..39e42ab3
+index 00000000..d96c1204
 --- /dev/null
 +++ b/src/header/sys_ioctl/redox/gpu.rs
-@@ -0,0 +1,182 @@
+@@ -0,0 +1,166 @@
 +//! DRM ioctls on a GPU render node served by a Redox GPU daemon
 +//! (`/scheme/gpu.*`, e.g. i915d's `/scheme/gpu.i915/renderD128`).
 +//!
@@ -12,12 +12,11 @@ index 00000000..39e42ab3
 +//! followed by the arrays it points to. Pointer fields carry offsets into the
 +//! payload (0 = NULL), the arrays' own pointer fields likewise (nested). The
 +//! daemon writes results into the same payload; they are copied back to the
-+//! caller's struct and arrays, with the caller's pointers restored.
-+//!
-+//! The layout table below must match the daemon's.
++//! caller's struct and arrays, with the caller's pointers restored. The
++//! layouts are in gpu_layouts.rs, the same file as the daemon's.
 +
 +use alloc::vec::Vec;
-+use core::{ptr, slice};
++use core::slice;
 +
 +use crate::{
 +    error::{Errno, Result},
@@ -25,48 +24,11 @@ index 00000000..39e42ab3
 +    platform::types::{c_int, c_ulong, c_void},
 +};
 +
-+#[derive(Clone, Copy)]
-+enum Count {
-+    Fixed(usize),
-+    U32At(usize),
-+    U64At(usize),
++#[allow(dead_code)]
++mod layouts {
++    include!("gpu_layouts.rs");
 +}
-+
-+struct Ptr {
-+    /// Offset of the pointer field in its struct.
-+    at: usize,
-+    count: Count,
-+    elem: usize,
-+    /// Pointer fields inside each element.
-+    nested: &'static [Ptr],
-+}
-+
-+const RELOC: &[Ptr] = &[];
-+const EXEC_OBJECT2: &[Ptr] = &[Ptr { at: 8, count: Count::U32At(4), elem: 32, nested: RELOC }];
-+
-+/// (ioctl nr, struct size, pointer fields)
-+const LAYOUTS: &[(u8, usize, &[Ptr])] = &[
-+    // DRM_IOCTL_VERSION: name/date/desc buffers with *_len in front
-+    (
-+        0x00,
-+        64,
-+        &[
-+            Ptr { at: 24, count: Count::U64At(16), elem: 1, nested: &[] },
-+            Ptr { at: 40, count: Count::U64At(32), elem: 1, nested: &[] },
-+            Ptr { at: 56, count: Count::U64At(48), elem: 1, nested: &[] },
-+        ],
-+    ),
-+    (0x09, 8, &[]),  // GEM_CLOSE
-+    (0x0c, 16, &[]), // GET_CAP
-+    // I915_GETPARAM: { s32 param; s32 pad; int *value }
-+    (0x46, 16, &[Ptr { at: 8, count: Count::Fixed(1), elem: 4, nested: &[] }]),
-+    (0x57, 8, &[]),  // I915_GEM_BUSY
-+    (0x5b, 16, &[]), // I915_GEM_CREATE
-+    (0x64, 32, &[]), // I915_GEM_MMAP_OFFSET (no extensions)
-+    // I915_GEM_EXECBUFFER2: buffers_ptr -> exec_object2[buffer_count]
-+    (0x69, 64, &[Ptr { at: 0, count: Count::U32At(8), elem: 56, nested: EXEC_OBJECT2 }]),
-+    (0x6c, 16, &[]), // I915_GEM_WAIT
-+];
++use layouts::{Count, MAX_ARRAY, MAX_CHAIN, Ptr};
 +
 +/// Whether `fd` is a render node served by a Redox GPU daemon.
 +pub fn is_render_node(fd: c_int) -> bool {
@@ -107,36 +69,67 @@ index 00000000..39e42ab3
 +    p[at..at + 8].copy_from_slice(&v.to_le_bytes());
 +}
 +
-+/// One array copied in: where it came from, where it sits in the payload.
++/// One array copied in: the caller's address, its place in the payload, and
++/// the payload field that points at it.
 +struct Copied {
 +    user: *mut u8,
 +    off: usize,
 +    len: usize,
++    field: usize,
++}
++
++/// Append `len` bytes from `user` to the payload and point `field` at them.
++fn append(payload: &mut Vec<u8>, field: usize, user: *mut u8, len: usize, copied: &mut Vec<Copied>) -> Result<usize> {
++    if len > MAX_ARRAY || payload.len() + len > MAX_ARRAY {
++        return Err(Errno(EINVAL));
++    }
++    let off = (payload.len() + 7) & !7;
++    payload.resize(off, 0);
++    payload.extend_from_slice(unsafe { slice::from_raw_parts(user, len) });
++    wr64(payload, field, off as u64);
++    copied.push(Copied { user, off, len, field });
++    Ok(off)
 +}
 +
 +/// Copy the arrays of the struct (or element) at `base` in the payload,
 +/// rewriting its pointer fields to payload offsets.
 +fn pack(payload: &mut Vec<u8>, base: usize, ptrs: &[Ptr], copied: &mut Vec<Copied>) -> Result<()> {
 +    for p in ptrs {
-+        let user = rd(payload, base + p.at, 8) as *mut u8;
++        let field = base + p.at;
++        let user = rd(payload, field, 8) as *mut u8;
++        if user.is_null() {
++            continue;
++        }
 +        let count = match p.count {
 +            Count::Fixed(n) => n,
 +            Count::U32At(at) => rd(payload, base + at, 4) as usize,
 +            Count::U64At(at) => rd(payload, base + at, 8) as usize,
++            Count::Chain(exts) => {
++                // i915_user_extension: next_extension at 0, name at 8.
++                let (mut field, mut user) = (field, user);
++                for n in 0.. {
++                    if n == MAX_CHAIN {
++                        return Err(Errno(EINVAL));
++                    }
++                    let name = unsafe { (user.add(8) as *const u32).read_unaligned() };
++                    let ext = exts.iter().find(|e| e.name == name).ok_or(Errno(EINVAL))?;
++                    let off = append(payload, field, user, ext.size, copied)?;
++                    pack(payload, off, ext.nested, copied)?;
++                    let next = rd(payload, off, 8) as *mut u8;
++                    if next.is_null() {
++                        break;
++                    }
++                    (field, user) = (off, next);
++                }
++                continue;
++            }
 +        };
-+        if user.is_null() || count == 0 {
-+            wr64(payload, base + p.at, 0);
++        // A zero count leaves the field alone: it may be an immediate.
++        if count == 0 {
 +            continue;
 +        }
 +        let len = count.checked_mul(p.elem).ok_or(Errno(EINVAL))?;
-+        if len > 64 << 20 {
-+            return Err(Errno(EINVAL));
-+        }
-+        let off = (payload.len() + 7) & !7;
-+        payload.resize(off, 0);
-+        payload.extend_from_slice(unsafe { slice::from_raw_parts(user, len) });
-+        wr64(payload, base + p.at, off as u64);
-+        copied.push(Copied { user, off, len });
++        let off = append(payload, field, user, len, copied)?;
 +        for i in 0..count {
 +            pack(payload, off + i * p.elem, p.nested, copied)?;
 +        }
@@ -144,48 +137,174 @@ index 00000000..39e42ab3
 +    Ok(())
 +}
 +
-+/// Copy results back, putting the caller's own pointers back in place.
-+fn unpack(payload: &mut [u8], base: usize, ptrs: &[Ptr], copied: &[Copied], next: &mut usize) {
-+    for p in ptrs {
-+        if rd(payload, base + p.at, 8) == 0 {
-+            continue;
-+        }
-+        let c = &copied[*next];
-+        *next += 1;
-+        wr64(payload, base + p.at, c.user as u64);
-+        let count = c.len / p.elem;
-+        for i in 0..count {
-+            unpack(payload, c.off + i * p.elem, p.nested, copied, next);
-+        }
++/// Copy `src` to `dst` only where it differs: input-only arrays may be in
++/// read-only memory.
++unsafe fn write_changed(dst: *mut u8, src: &[u8]) {
++    let cur = unsafe { slice::from_raw_parts(dst as *const u8, src.len()) };
++    if cur != src {
++        unsafe { core::ptr::copy_nonoverlapping(src.as_ptr(), dst, src.len()) };
 +    }
 +}
 +
 +pub unsafe fn ioctl(fd: c_int, request: c_ulong, out: *mut c_void) -> Result<c_int> {
 +    let nr = (request & 0xff) as u8;
 +    let size = ((request >> 16) & 0x3fff) as usize;
-+    let Some(&(_, want, ptrs)) = LAYOUTS.iter().find(|l| l.0 == nr) else {
++    let Some(layout) = layouts::layout(nr, size) else {
 +        return Err(Errno(ENOTTY));
 +    };
-+    if size != want || out.is_null() {
++    if out.is_null() {
 +        return Err(Errno(EINVAL));
 +    }
 +    let mut payload = Vec::with_capacity(size + 256);
 +    payload.extend_from_slice(unsafe { slice::from_raw_parts(out as *const u8, size) });
 +    let mut copied = Vec::new();
-+    pack(&mut payload, 0, ptrs, &mut copied)?;
-+    // Arrays first (in the same order they were packed), then the struct.
-+    let res = redox_rt::sys::sys_call_rw(fd as usize, &mut payload, syscall::CallFlags::empty(), &[request as u64])?;
-+    let mut next = 0;
-+    unpack(&mut payload, 0, ptrs, &copied, &mut next);
++    pack(&mut payload, 0, layout.ptrs, &mut copied)?;
++    redox_rt::sys::sys_call_rw(fd as usize, &mut payload, syscall::CallFlags::empty(), &[request as u64])?;
++    // Put the caller's pointers back, then copy results out.
 +    for c in &copied {
-+        unsafe { ptr::copy_nonoverlapping(payload.as_ptr().add(c.off), c.user, c.len) };
++        wr64(&mut payload, c.field, c.user as u64);
 +    }
-+    // The arrays' pointer fields were restored in the payload copies above;
-+    // now the struct itself.
-+    unsafe { ptr::copy_nonoverlapping(payload.as_ptr(), out as *mut u8, size) };
-+    let _ = res;
++    for c in &copied {
++        unsafe { write_changed(c.user, &payload[c.off..c.off + c.len]) };
++    }
++    unsafe { write_changed(out as *mut u8, &payload[..size]) };
 +    Ok(0)
 +}
+diff --git a/src/header/sys_ioctl/redox/gpu_layouts.rs b/src/header/sys_ioctl/redox/gpu_layouts.rs
+new file mode 100644
+index 00000000..2089378a
+--- /dev/null
++++ b/src/header/sys_ioctl/redox/gpu_layouts.rs
+@@ -0,0 +1,129 @@
++// The render-node wire format's ioctl layouts (v1). This exact file is used
++// by i915d (drivers/graphics/i915d/src/gpu_layouts.rs) and relibc
++// (src/header/sys_ioctl/redox/gpu_layouts.rs, gpu-render-ioctl.patch):
++// change both together. No dependencies, so either side can include it.
++//
++// An ioctl is a Linux DRM command ('d'); its struct goes first in the
++// payload, then every array it points to, recursively. Pointer fields carry
++// payload offsets (0 = NULL). A pointer whose count is 0 is left untouched:
++// some fields are a pointer or an immediate depending on a size field
++// (context set/getparam's value).
++
++#[derive(Clone, Copy)]
++pub enum Count {
++    Fixed(usize),
++    U32At(usize),
++    U64At(usize),
++    /// An i915 extension chain (struct i915_user_extension: next_extension
++    /// at 0, name at 8): each node's size and pointers depend on its name;
++    /// `next_extension` continues the chain.
++    Chain(&'static [Ext]),
++}
++
++pub struct Ptr {
++    /// Offset of the pointer field in its struct.
++    pub at: usize,
++    pub count: Count,
++    /// Element size (unused for chains).
++    pub elem: usize,
++    /// Pointer fields inside each element.
++    pub nested: &'static [Ptr],
++}
++
++pub struct Ext {
++    pub name: u32,
++    pub size: usize,
++    pub nested: &'static [Ptr],
++}
++
++pub struct Layout {
++    pub nr: u8,
++    pub size: usize,
++    pub ptrs: &'static [Ptr],
++}
++
++const fn p(at: usize, count: Count, elem: usize, nested: &'static [Ptr]) -> Ptr {
++    Ptr { at, count, elem, nested }
++}
++const fn l(nr: u8, size: usize, ptrs: &'static [Ptr]) -> Layout {
++    Layout { nr, size, ptrs }
++}
++
++/// Upper bound on one array (or the whole payload).
++pub const MAX_ARRAY: usize = 64 << 20;
++/// Upper bound on an extension chain's length.
++pub const MAX_CHAIN: usize = 16;
++
++// drm_i915_gem_exec_object2 { handle, relocation_count, relocs_ptr, ... }
++const EXEC_OBJECT2: &[Ptr] = &[p(8, Count::U32At(4), 32, &[])];
++
++// drm_i915_gem_context_create_ext_setparam: i915_user_extension (32) +
++// drm_i915_gem_context_param { ctx_id@32, size@36, param@40, value@48 }.
++const CONTEXT_CREATE_EXTS: &[Ext] = &[Ext { name: 0, size: 56, nested: &[p(48, Count::U32At(36), 1, &[])] }];
++
++// drm_i915_gem_create_ext extensions: MEMORY_REGIONS (0) { pad@32,
++// num_regions@36, regions@40 -> u16 class/instance pairs }, PROTECTED_CONTENT
++// (1), SET_PAT (2).
++const GEM_CREATE_EXTS: &[Ext] = &[
++    Ext { name: 0, size: 48, nested: &[p(40, Count::U32At(36), 4, &[])] },
++    Ext { name: 1, size: 40, nested: &[] },
++    Ext { name: 2, size: 40, nested: &[] },
++];
++
++// drm_i915_query_item { query_id, length@8, flags, data_ptr@16 }
++const QUERY_ITEM: &[Ptr] = &[p(16, Count::U32At(8), 1, &[])];
++
++pub const LAYOUTS: &[Layout] = &[
++    // DRM core
++    // VERSION: name/date/desc buffers with their lengths in front
++    l(0x00, 64, &[p(24, Count::U64At(16), 1, &[]), p(40, Count::U64At(32), 1, &[]), p(56, Count::U64At(48), 1, &[])]),
++    l(0x09, 8, &[]),  // GEM_CLOSE
++    l(0x0c, 16, &[]), // GET_CAP
++    l(0x0d, 16, &[]), // SET_CLIENT_CAP
++    l(0xbf, 8, &[]),  // SYNCOBJ_CREATE
++    l(0xc0, 8, &[]),  // SYNCOBJ_DESTROY
++    l(0xc3, 40, &[p(0, Count::U32At(16), 4, &[])]), // SYNCOBJ_WAIT: handles
++    l(0xc4, 16, &[p(0, Count::U32At(8), 4, &[])]),  // SYNCOBJ_RESET
++    l(0xc5, 16, &[p(0, Count::U32At(8), 4, &[])]),  // SYNCOBJ_SIGNAL
++    // i915
++    l(0x46, 16, &[p(8, Count::Fixed(1), 4, &[])]), // GETPARAM: int *value
++    l(0x57, 8, &[]),                                // GEM_BUSY
++    l(0x5b, 16, &[]),                               // GEM_CREATE
++    l(0x5f, 12, &[]),                               // GEM_SET_DOMAIN
++    l(0x61, 16, &[]),                               // GEM_SET_TILING
++    l(0x62, 16, &[]),                               // GEM_GET_TILING
++    l(0x63, 16, &[]),                               // GEM_GET_APERTURE
++    l(0x64, 16, &[]),                               // GEM_MMAP_GTT
++    l(0x64, 32, &[]),                               // GEM_MMAP_OFFSET (extensions must be 0)
++    l(0x66, 12, &[]),                               // GEM_MADVISE
++    // EXECBUFFER2(_WR): objects (and their relocations); cliprects_ptr is
++    // the fence array with I915_EXEC_FENCE_ARRAY (8-byte drm_i915_gem_exec_fence).
++    l(0x69, 64, &[p(0, Count::U32At(8), 56, EXEC_OBJECT2), p(32, Count::U32At(28), 8, &[])]),
++    l(0x6c, 16, &[]),                               // GEM_WAIT
++    l(0x6d, 8, &[]),                                // GEM_CONTEXT_CREATE
++    l(0x6d, 16, &[p(8, Count::Chain(CONTEXT_CREATE_EXTS), 0, &[])]), // GEM_CONTEXT_CREATE_EXT
++    l(0x6e, 8, &[]),                                // GEM_CONTEXT_DESTROY
++    l(0x6f, 8, &[]),                                // GEM_SET_CACHING
++    l(0x71, 16, &[]),                               // REG_READ
++    l(0x72, 24, &[]),                               // GET_RESET_STATS
++    l(0x74, 24, &[p(16, Count::U32At(4), 1, &[])]), // GEM_CONTEXT_GETPARAM: value or pointer
++    l(0x75, 24, &[p(16, Count::U32At(4), 1, &[])]), // GEM_CONTEXT_SETPARAM
++    l(0x79, 16, &[p(8, Count::U32At(0), 24, QUERY_ITEM)]), // QUERY: items
++    l(0x7a, 16, &[]),                               // GEM_VM_CREATE (extensions must be 0)
++    l(0x7b, 16, &[]),                               // GEM_VM_DESTROY
++    l(0x7c, 24, &[p(16, Count::Chain(GEM_CREATE_EXTS), 0, &[])]), // GEM_CREATE_EXT
++];
++
++pub fn layout(nr: u8, size: usize) -> Option<&'static Layout> {
++    LAYOUTS.iter().find(|l| l.nr == nr && l.size == size)
++}
++
++/// Fields that must be 0 (extension chains not marshalled): (nr, size, offset).
++pub const MUST_BE_ZERO: &[(u8, usize, usize)] = &[
++    (0x64, 32, 24), // GEM_MMAP_OFFSET.extensions
++    (0x7a, 16, 8),  // GEM_VM_CREATE.extensions
++];
++
++/// EXECBUFFER2 flags this format cannot carry: I915_EXEC_USE_EXTENSIONS
++/// (cliprects_ptr would be an extension chain).
++pub const EXECBUF_UNSUPPORTED_FLAGS: u64 = 1 << 21;
 diff --git a/src/header/sys_ioctl/redox/mod.rs b/src/header/sys_ioctl/redox/mod.rs
 index 7cd6b3d6..88578df7 100644
 --- a/src/header/sys_ioctl/redox/mod.rs
