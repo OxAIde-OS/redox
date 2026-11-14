@@ -190,12 +190,46 @@ for MLAN**:
 Recommendation: own Rust classic host first, because gamepads and
 headphones are both classic; add LE through TrouBLE afterwards.
 
+**Decided 2026-11-14: own classic host + TrouBLE 0.8 for LE, both in
+`drivers/bluetooth/bthost` (base repo).** As built:
+
+```
+btusbd   USB transport (control = commands, interrupt IN = events, bulk =
+         ACL; ACL writes on their own thread) + the daemon: one host thread
+         polls the TrouBLE runner, the classic dispatcher, every btctl
+         command and every HID session; serves /scheme/bluetooth/ctl.
+         Spawned by xhcid for E0/01/01; starts the stack only if
+         /etc/bluetooth/autostart exists. Test modes: --le-scan, --le-hid,
+         --classic inquiry|sdp|pair|loopback|listen.
+bthost   mux.rs      one controller, two hosts: controller-wide setup once,
+                     TrouBLE's reset/event-mask/host-buffer commands
+                     answered by the mux, completions routed by opcode,
+                     events/ACL by connection handle, LE buffer share
+         le.rs       TrouBLE over the mux (bt-hci Transport), LE scan,
+                     HID over GATT session (Just Works)
+         classic/    HCI connect/auth/encrypt, SSP Just Works, link keys
+                     (/etc/bluetooth/link_keys, 600, never logged), L2CAP
+                     basic mode, SDP client, HID (PSM 0x11/0x13)
+         time.rs     embassy-time driver for std
+btctl    status | list | scan | le-scan | pair | connect | le-connect |
+         disconnect | forget | discoverable
+```
+
+Status 2026-11-14: TrouBLE initialises and scans on the SP3 through the
+mux; classic inquiry finds the dev PC (-40 dBm) and connects to it. The
+first ACL write (L2CAP connection request) never completed (bulk OUT
+stuck in xhcid `WaitingForDataPipe`): next step is `btusbd --classic ...
+loopback`, which exercises bulk OUT/IN with no peer. The Nano 33 BLE test
+peer was not heard by the SP3 (the PC hears it only at -78 dBm): move it
+closer. xhcid now drops stale TRBs when an endpoint is reopened (a killed
+client's interrupt read used to swallow the next client's first event).
+
 ### Milestones
 
 | Step | What | Depends on | Effort |
 |---|---|---|---|
 | C0 | `mrvl8897d` loads firmware even with no network configured; xhcid `drivers.toml` entry for class `E0/01/01` | — | days |
-| C1 | `btusbd` + HCI bring-up: reset, read address and features, inquiry and LE scan list real devices. **Decision point** on the stack source. | C0 | 1 week |
+| C1 | `btusbd` + HCI bring-up: reset, read address and features, inquiry and LE scan list real devices. **Decision point** on the stack source. **Done; decided (see above).** | C0 | 1 week |
 | C2 | Classic link: connect, Secure Simple Pairing, stored link keys, L2CAP, SDP query | C1 | 2–3 weeks |
 | C3 | Classic HID through `hidinput`: a keyboard or mouse, then gamepads. Gamepad mapping already exists in `hidinput` for USB; add per-pad quirks only where a pad needs one. | C2 | 1–2 weeks |
 | C4 | Audio prerequisites: `audiod` can start without `ihdad`, can list sinks and switch between them | D1 helps but is not required | 1 week |
