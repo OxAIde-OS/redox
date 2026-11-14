@@ -12,7 +12,10 @@ Runs as a user service: tools/sp3/netlog-recv.service.
 import argparse
 import datetime
 import os
+import re
 import socket
+
+ANSI = re.compile(r"\x1b\[[0-9;]*[A-Za-z]")
 
 ap = argparse.ArgumentParser()
 ap.add_argument("--port", type=int, default=5514)
@@ -33,6 +36,6 @@ while True:
             out.close()
         out = open(os.path.join(args.dir, day + ".log"), "a", buffering=1)
         current_day = day
-    text = data.decode("utf-8", "replace").rstrip("\n")
+    text = ANSI.sub("", data.decode("utf-8", "replace")).rstrip("\n")
     for line in text.split("\n"):
         out.write(f"{now:%H:%M:%S.%f}"[:-3] + f" {ip} {line}\n")

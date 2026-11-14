@@ -266,6 +266,8 @@ is tested on the SP3. The Proxmox host stays off limits.
 | F3 | Status in the desktop: battery, Wi-Fi, Bluetooth, volume, brightness |
 | F4 | Quiet the relibc `todo_skip!` log spam |
 | F5 | Cameras (UVC, USB ports 7 and 8): optional, needs isochronous transfers |
+| E6 | Remote syslog: done 2026-11-13 (netlogd -> tools/sp3/netlog-recv.py, ~/sp3-logs) |
+| E7 | **USB stick as the root disk** (after the GPU work is stable, per the user): xhcid + usbscsid in the initfs, non-live boot mounting RedoxFS from the stick (frees the ~1 GB live image from RAM, persistent logs/config/host keys), A/B OS partitions so network flashing writes the inactive one. Redox has no swap/zram (kernel has no page eviction), so this is the RAM win. |
 
 ## 8. Suggested order
 
