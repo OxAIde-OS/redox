@@ -144,6 +144,25 @@ args = ["-D", "-e"]
 type = "oneshot_async"
 """
 
+# Remote syslog: every log line (daemons and kernel, with a replay of the
+# boot) goes over UDP to the dev PC, so a hang leaves a trail there
+# (receiver: tools/sp3/netlog-recv.py, ~/sp3-logs/). Wi-Fi SSID/key are
+# redacted before sending. The PC's address is its DHCP lease.
+[[files]]
+path = "/usr/lib/init.d/21_netlog.service"
+data = """
+[unit]
+description = "Remote syslog to the dev PC"
+requires_weak = [
+    "10_net.target",
+]
+
+[service]
+cmd = "/usr/bin/netlogd"
+args = ["192.0.2.120:5514", "--redact", "/etc/wifi/ssid", "--redact", "/etc/wifi/pmk"]
+type = "oneshot_async"
+"""
+
 # Wi-Fi: connect with /etc/wifi/{ssid,pmk} and serve network.wlan0. Started
 # early so netstack can fall back to it when no wired adapter shows up.
 [[files]]

@@ -1,0 +1,14 @@
+# User service receiving the SP3's system log (netlogd) into ~/sp3-logs.
+#   cp tools/sp3/netlog-recv.service ~/.config/systemd/user/
+#   systemctl --user daemon-reload && systemctl --user enable --now netlog-recv
+# (ExecStart below points at this checkout.)
+[Unit]
+Description=SP3 remote syslog receiver (UDP 5514 -> ~/sp3-logs)
+
+[Service]
+ExecStart=/usr/bin/python3 ~/redoxos/redox/tools/sp3/netlog-recv.py
+Restart=always
+RestartSec=5
+
+[Install]
+WantedBy=default.target
