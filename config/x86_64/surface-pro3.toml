@@ -366,7 +366,7 @@ type = "oneshot_async"
 
 
 # Extra login consoles (Win+F4, Win+F5) so one hung shell doesn't lock out
-# the keyboard. VT 3 is the desktop (orbital).
+# the keyboard. Orbital (the desktop) gets the last VT: VT 5 on the SP3.
 [[files]]
 path = "/usr/lib/init.d/31_extra_consoles.target"
 data = """
