@@ -2,8 +2,8 @@
 description = "The Redox microkernel"
 
 [source]
-git = "https://gitlab.redox-os.org/redox-os/kernel.git"
-patches = ["hpet-duplicate-tables.patch", "timer-lost-wakeup.patch", "reset-without-8042.patch", "efi-reset.patch", "reset-trace.patch", "efi-reset-stack.patch", "efi-reset-null-gbs.patch", "gsi-irq-scheme.patch", "dtb-interrupt-parent.patch", "aarch64-irq.patch"]
+git = "https://github.com/OxAIde-OS/kernel.git"
+branch = "arm64"
 
 [build]
 template = "custom"

@@ -2,8 +2,8 @@
 description = "Redox OS bootloader"
 
 [source]
-git = "https://gitlab.redox-os.org/redox-os/bootloader.git"
-patches = ["autoboot-timeout.patch", "efi-runtime-env.patch"]
+git = "https://github.com/OxAIde-OS/bootloader.git"
+branch = "arm64"
 
 [build]
 template = "custom"
