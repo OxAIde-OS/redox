@@ -37,7 +37,7 @@ Effort figures are rough guesses for planning, not commitments.
 | Wi-Fi (88W8897) | Works at boot, MSI driven, ~12 Mbit/s | Runtime switch, reconnect, card reset, 5 GHz scan |
 | Backlight | 60% at boot, `backlight N` | Brightness keys |
 | Lid | **Works (2026-11-13)**: acpid wakes the EC with a Burst Enable at start; i915d turns the backlight off on close | — |
-| Audio | `ihdad` disabled (stalls on ALC288) | Everything |
+| Audio | **Speakers work (2026-11-15)**: ihdad starts at boot, ALC288 initialises, a test tone through audiod plays clean (fix: the PCH HDA had no-snoop DMA set, giving buzzy stale samples; speaker pin without headphone amp) | Headphone jack / switching (D2), mic (D3), HDMI audio controller fails reset |
 | GPU | **i915d (LinuxKPI + drm-kmod i915) drives the panel at boot (2026-11-13)**: consoles and orbital on i915, llvmpipe for GL | vblank flips, dma-buf, 3D (Mesa crocus), see `SP3-GPU-HANDOFF.md` |
 | Bluetooth | **Controller enumerates (port 6) and answers HCI** (`btusbd --probe`, 2026-11-13); cameras (UVC) on ports 7/8 | Host stack (§5) |
 | Battery / power button / sleep | **`battery` works (2026-11-13)**: AC state, BAT0 percent/state/power/voltage via acpid (needed fixes in the vendored AML interpreter and acpid's EC handler); power button press+release shuts down | Battery in the GUI; no S3 on this firmware, only modern standby |
@@ -256,7 +256,7 @@ also drops Bluetooth. xhcid's 1–5 ms polling naps add latency until A3.
 
 | Step | What |
 |---|---|
-| D1 | Make `ihdad` survive the ALC288: the Linux codec dump in `sp3-logs/` gives the widget graph and pin configuration (speaker `0x14`, headphone `0x21`, internal mic `0x12`, mic `0x18`). Find where widget enumeration stalls; likely a command with no response and no timeout. |
+| D1 | **Done 2026-11-15.** Make `ihdad` survive the ALC288: the Linux codec dump in `sp3-logs/` gives the widget graph and pin configuration (speaker `0x14`, headphone `0x21`, internal mic `0x12`, mic `0x18`). Find where widget enumeration stalls; likely a command with no response and no timeout. |
 | D2 | Interrupt-driven `ihdad` (MSI), jack sense through unsolicited responses, speaker / headphone switching. |
 | D3 | Microphone capture; DisplayPort audio (`8086:0A0C`) only once the GPU driver exists. |
 
