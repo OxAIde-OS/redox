@@ -3,7 +3,7 @@ description = "Essential system components and drivers for Redox"
 
 [source]
 git = "https://github.com/OxAIde-OS/base.git"
-branch = "surface-pro3"
+branch = "arm64"
 
 [build]
 template = "custom"
