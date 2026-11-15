@@ -226,6 +226,13 @@ Nano 33 BLE peer (the PC hears it at -79..-91 dBm). The daemon is opt-in
 btctl (a killed daemon's scheme name stays taken: BTUSBD_SCHEME /
 BTCTL_SCHEME pick another).
 
+**Classic HID works (2026-11-15):** a Microsoft Sculpt Comfort Mouse
+(02:00:00:00:00:04) pairs with `btctl pair` (SSP, key type 4, encrypted),
+its 352-byte report descriptor comes from SDP, and through hidinput the
+pointer, buttons, scroll wheel and the Windows-key touch strip all work in
+Orbital. LE: FootJoystick pairs and delivers reports, but reconnecting with
+the stored LE bond still fails (MIC failure at the peer), see the commit log.
+
 ### Milestones
 
 | Step | What | Depends on | Effort |
