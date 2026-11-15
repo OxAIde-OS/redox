@@ -1,0 +1,27 @@
+# ARM64 bring-up, level 1: QEMU `virt` (Cortex-A72, GICv3, PL011, virtio).
+# Same fork as the Surface Pro 3 (branch arm64 of user/redox, base and
+# kernel from source), so the SP3 fixes are inherited. Everything else comes
+# from the binary aarch64 repo (REPO_BINARY=1).
+#
+#   make all  ->  build/aarch64/qemu-virt/harddrive.img
+#   tools/arm/qemu-virt.sh        (serial console on stdio, gdb stub on :1234)
+
+include = ["../server.toml"]
+
+[general]
+filesystem_size = 768
+
+[packages]
+# drivers: user/redox-base branch arm64, checked out in recipes/core/base/source
+base = "local"
+# kernel + bootloader with the SP3 patches from their recipe directories
+kernel = "source"
+bootloader = "source"
+# timespec/poll-fork fixes
+relibc = "source"
+
+[users.root]
+password = "password"
+uid = 0
+gid = 0
+shell = "/usr/bin/bash"
