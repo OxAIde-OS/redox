@@ -144,22 +144,24 @@ args = ["-D", "-e"]
 type = "oneshot_async"
 """
 
-# Remote syslog: every log line (daemons and kernel, with a replay of the
-# boot) goes over UDP to the dev PC, so a hang leaves a trail there
-# (receiver: tools/sp3/netlog-recv.py, ~/sp3-logs/). Wi-Fi SSID/key are
-# redacted before sending. The PC's address is its DHCP lease.
+# System log kept beyond a crash or reboot: every log line (daemons and
+# kernel, with a replay of the boot) goes
+# - to /var/log/boot/boot.0.log on the root disk, one file per boot (the
+#   last 10 kept: boot.1 is the boot before, e.g. one that froze), and
+# - over UDP to the dev PC (receiver: tools/sp3/netlog-recv.py,
+#   ~/sp3-logs/) once the network is up; the PC's address is its DHCP
+#   lease.
+# Wi-Fi SSID/key are redacted in both. Started early: it waits for the
+# network itself.
 [[files]]
-path = "/usr/lib/init.d/21_netlog.service"
+path = "/usr/lib/init.d/01_netlog.service"
 data = """
 [unit]
-description = "Remote syslog to the dev PC"
-requires_weak = [
-    "10_net.target",
-]
+description = "System log to /var/log/boot and the dev PC"
 
 [service]
 cmd = "/usr/bin/netlogd"
-args = ["192.0.2.120:5514", "--redact", "/etc/wifi/ssid", "--redact", "/etc/wifi/pmk"]
+args = ["192.0.2.120:5514", "--file", "/var/log/boot", "--keep", "10", "--redact", "/etc/wifi/ssid", "--redact", "/etc/wifi/pmk"]
 type = "oneshot_async"
 """
 
