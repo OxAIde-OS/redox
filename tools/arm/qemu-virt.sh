@@ -42,7 +42,7 @@ cp --reflink=auto "$IMG" "$RUN"
 VARS=$OUT/vars.fd
 [ -f "$VARS" ] || { if [ -f /usr/share/AAVMF/AAVMF_VARS.fd ]; then cp /usr/share/AAVMF/AAVMF_VARS.fd "$VARS"; else truncate -s 64M "$VARS"; fi; }
 
-ARGS=(-machine virt,gic-version=${GIC:-2},acpi=${ACPI:-off} -cpu max,pauth-impdef=on -smp "$SMP" -m "$MEM"
+ARGS=(-machine virt,gic-version=${GIC:-2},acpi=${ACPI:-off} -cpu ${CPU:-max,pauth-impdef=on} -smp "$SMP" -m "$MEM"
 	-drive if=pflash,format=raw,readonly=on,file="$FW"
 	-drive if=pflash,format=raw,file="$VARS"
 	-drive file="$RUN",format=raw,if=none,id=hd0 -device nvme,drive=hd0,serial=REDOX0
