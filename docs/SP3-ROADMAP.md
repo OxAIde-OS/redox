@@ -343,3 +343,21 @@ the new Redox image), B6 (how to share the SSD with linux-host), and pairing tes
   in `SP3-HANDOFF.md`, 2026-11-11). The Wi-Fi address is `.121`, not
   `.125`.
 - `MESA-PORT.md`: its milestones 1–4 are now the fallback plan (§6).
+
+## Networking failover (next, agreed 2026-11-15)
+
+Today netstack binds one adapter at start (wired if it shows within 8 s,
+else Wi-Fi) for life: a dead dongle or a replug leaves the SP3
+unreachable although Wi-Fi works. Plan:
+1. netstack opens every `network.*` adapter (eth0, wlan0) and watches for
+   adapters appearing/disappearing (hot-plug); an adapter that errors is
+   dropped, never blocking the stack.
+2. One default route per link, wired preferred; the wired route goes away
+   on carrier loss (axged link state) or when the adapter vanishes, and
+   returns with it. Wi-Fi association state likewise.
+3. dhcpd per interface (each link keeps its own lease).
+4. Test without the user: take the wired link down from the SP3 and check
+   reachability over Wi-Fi, then recovery.
+Already in place: `link::DeviceList` (several devices), per-rule device and
+source in `RouteTable`; single-adapter code only in `main.rs` and
+`scheme/mod.rs`. User side: fixed DHCP leases for both SP3 MACs.
