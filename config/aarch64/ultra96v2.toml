@@ -1,0 +1,25 @@
+# Avnet Ultra96-V2 (Zynq UltraScale+ ZU3EG, 2 GiB), bring-up level M1:
+# serial shell from a live image. Redox has no driver for the Arasan SD
+# controller yet, so U-Boot's UEFI (`bootefi`) runs bootloader-live.efi,
+# which loads this whole filesystem into RAM. Console: Cadence UART1
+# (stdout-path serial0). Deployment: docs/ARM-ULTRA96.md.
+#
+#   CONFIG_NAME=ultra96v2 make all  ->  build/aarch64/ultra96v2/harddrive.img
+
+include = ["../minimal.toml"]
+
+[general]
+# Small: the bootloader copies all of it into one contiguous RAM block.
+filesystem_size = 256
+
+[packages]
+base = "local"
+kernel = "source"
+bootloader = "source"
+relibc = "source"
+
+[users.root]
+password = "password"
+uid = 0
+gid = 0
+shell = "/usr/bin/ion"
