@@ -215,14 +215,16 @@ btctl    status | list | scan | le-scan | pair | connect | le-connect |
          disconnect | forget | discoverable
 ```
 
-Status 2026-11-14: TrouBLE initialises and scans on the SP3 through the
-mux; classic inquiry finds the dev PC (-40 dBm) and connects to it. The
-first ACL write (L2CAP connection request) never completed (bulk OUT
-stuck in xhcid `WaitingForDataPipe`): next step is `btusbd --classic ...
-loopback`, which exercises bulk OUT/IN with no peer. The Nano 33 BLE test
-peer was not heard by the SP3 (the PC hears it only at -78 dBm): move it
-closer. xhcid now drops stale TRBs when an endpoint is reopened (a killed
-client's interrupt read used to swallow the next client's first event).
+Status 2026-11-15: **classic works end to end.** The blocker was xhcid sending
+SET_INTERFACE(0, alt 0) (Linux never does): the Marvell then NAKed every
+bulk OUT. Now: HCI loopback 12/300/1021 bytes; SDP query of the dev PC
+returns its 14 service records; `btctl pair` does SSP Just Works with BlueZ,
+stores the link key (/etc/bluetooth/link_keys, 0600) and reconnects with it.
+TrouBLE scans; LE connect/GATT HID untested because the SP3 cannot hear the
+Nano 33 BLE peer (the PC hears it at -79..-91 dBm). The daemon is opt-in
+(/etc/bluetooth/autostart); for test runs use one long-running daemon and
+btctl (a killed daemon's scheme name stays taken: BTUSBD_SCHEME /
+BTCTL_SCHEME pick another).
 
 ### Milestones
 
