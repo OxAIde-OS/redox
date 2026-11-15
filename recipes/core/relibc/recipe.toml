@@ -3,7 +3,7 @@ description = "Redox POSIX/C Standard Library"
 
 [source]
 git = "https://gitlab.redox-os.org/redox-os/relibc.git"
-patches = ["timespec-subtract.patch", "poll-fork-event-queue.patch", "gpu-render-ioctl.patch"]
+patches = ["timespec-subtract.patch", "poll-fork-event-queue.patch", "gpu-render-ioctl.patch", "cxa-thread-finalize-reentrant.patch"]
 
 [build]
 template = "custom"

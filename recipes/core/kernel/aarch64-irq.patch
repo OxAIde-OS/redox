@@ -1,0 +1,123 @@
+diff --git a/src/arch/aarch64/device/irqchip/gic.rs b/src/arch/aarch64/device/irqchip/gic.rs
+index a89befc1..c6a0dffd 100644
+--- a/src/arch/aarch64/device/irqchip/gic.rs
++++ b/src/arch/aarch64/device/irqchip/gic.rs
+@@ -358,21 +358,21 @@ impl GicDistIf {
+ 
+     pub unsafe fn irq_enable(&mut self, irq: u32) {
+         unsafe {
++            // Set/clear-enable registers: writing 1 acts on that IRQ only,
++            // 0 is ignored. (Writing back what was read acted on every
++            // enabled IRQ of the group: a disable masked them all.)
+             let offset = GICD_ISENABLER + (4 * (irq / 32));
+-            let shift = 1 << (irq % 32);
+-            let mut val = self.read(offset);
+-            val |= shift;
+-            self.write(offset, val);
++            self.write(offset, 1 << (irq % 32));
+         }
+     }
+ 
+     pub unsafe fn irq_disable(&mut self, irq: u32) {
+         unsafe {
++            // Set/clear-enable registers: writing 1 acts on that IRQ only,
++            // 0 is ignored. (Writing back what was read acted on every
++            // enabled IRQ of the group: a disable masked them all.)
+             let offset = GICD_ICENABLER + (4 * (irq / 32));
+-            let shift = 1 << (irq % 32);
+-            let mut val = self.read(offset);
+-            val |= shift;
+-            self.write(offset, val);
++            self.write(offset, 1 << (irq % 32));
+         }
+     }
+ 
+diff --git a/src/arch/aarch64/interrupt/irq.rs b/src/arch/aarch64/interrupt/irq.rs
+index adc5b550..ebd152a2 100644
+--- a/src/arch/aarch64/interrupt/irq.rs
++++ b/src/arch/aarch64/interrupt/irq.rs
+@@ -24,14 +24,13 @@ unsafe fn dispatch() {
+         && virq < 1024
+     {
+         unsafe { IRQ_CHIP.trigger_virq(virq as u32, &mut token) };
+-    } else {
++    } else if hwirq < 1020 {
+         println!("unexpected irq num {}", hwirq);
+-        // IDs 1020..1023 are special/spurious GIC values and must not be
+-        // written to EOIR because no interrupt was acknowledged.
+-        if hwirq < 1020 {
+-            irqchip::end_root(raw_iar);
+-        }
++        irqchip::end_root(raw_iar);
+     }
++    // IDs 1020..1023 are the GIC's spurious values (e.g. a level interrupt
++    // masked by `trigger_virq` after it was signalled): nothing was
++    // acknowledged, so there is nothing to end and nothing to report.
+ }
+ 
+ exception_stack!(irq_at_el0, |_stack| { unsafe { dispatch() } });
+diff --git a/src/dtb/irqchip.rs b/src/dtb/irqchip.rs
+index b320d1f6..d4bf301e 100644
+--- a/src/dtb/irqchip.rs
++++ b/src/dtb/irqchip.rs
+@@ -82,6 +82,10 @@ pub struct IrqDescItem {
+     pub child_ic_idx: Option<usize>, //ic idx in irq chip list
+     pub ic_irq: u32,                 //hwirq in ic
+     pub used: bool,
++    /// Held open by a userspace driver through the irq scheme. Separate from
++    /// `used`, which the interrupt controllers set for every IRQ they map at
++    /// init: reusing `used` made every phandle IRQ open fail with EEXIST.
++    pub reserved: bool,
+ }
+ 
+ pub struct IrqDesc {
+@@ -325,6 +329,15 @@ impl IrqChipCore {
+                     if let Some(ic_idx) = desc.basic.child_ic_idx {
+                         self.irq_chip_list.chips[ic_idx].ic.irq_handler(virq, token);
+                     } else {
++                        // Userspace driver IRQ: mask the line and end the
++                        // interrupt now, as x86 does for level-triggered IOAPIC
++                        // lines; `acknowledge` (the driver's write to its irq
++                        // handle) unmasks it. Leaving the EOI to the driver
++                        // kept the GIC's running priority raised, which blocked
++                        // the timer, so the driver was never scheduled to ack:
++                        // the first PCI INTx (nvmed on QEMU virt) froze the system.
++                        self.irq_disable(virq);
++                        self.irq_eoi(virq);
+                         irq_trigger(virq as u8, token);
+                     }
+                 }
+@@ -364,7 +377,8 @@ impl IrqChipCore {
+ 
+ pub unsafe fn acknowledge(irq: usize) {
+     unsafe {
+-        IRQ_CHIP.irq_eoi(irq as u32);
++        // The interrupt was ended in `trigger_virq`; unmask it again.
++        IRQ_CHIP.irq_enable(irq as u32);
+     }
+ }
+ 
+@@ -376,6 +390,7 @@ const INIT_IRQ_DESC: IrqDesc = IrqDesc {
+         ic_irq: 0,
+         child_ic_idx: None,
+         used: false,
++        reserved: false,
+     },
+     handler: INIT_HANDLER,
+ };
+@@ -409,13 +424,13 @@ pub fn register_irq(virq: u32, handler: Box<dyn InterruptHandler>) {
+ 
+ #[inline]
+ pub fn is_reserved(_cpu_id: LogicalCpuId, index: u8) -> bool {
+-    unsafe { IRQ_CHIP.irq_desc[index as usize].basic.used }
++    unsafe { IRQ_CHIP.irq_desc[index as usize].basic.reserved }
+ }
+ 
+ #[inline]
+ pub fn set_reserved(_cpu_id: LogicalCpuId, index: u8, reserved: bool) {
+     unsafe {
+-        IRQ_CHIP.irq_desc[index as usize].basic.used = reserved;
++        IRQ_CHIP.irq_desc[index as usize].basic.reserved = reserved;
+         if reserved {
+             IRQ_CHIP.irq_enable(index as u32);
+         } else {
