@@ -270,12 +270,9 @@ type = "oneshot_async"
 # [[drivers]] entries disables that driver at boot. Probe it later from ssh
 # with /usr/lib/probe-audio.sh (re-runs pcid-spawner, which only picks up
 # devices that have no driver yet).
-[[files]]
-path = "/etc/pcid.d/ihdad.toml"
-data = """
-# ihdad disabled at boot for Surface Pro 3 bring-up (codec init hangs on the
-# ALC288). Start it by hand: /usr/lib/probe-audio.sh
-"""
+# ihdad starts at boot again (2026-11-15): it reports ready before touching
+# the codec, the ALC288 initialises, and with snooped DMA the speaker plays
+# cleanly. /usr/lib/probe-audio.sh stays for manual runs.
 
 [[files]]
 path = "/usr/lib/probe-audio.sh"
