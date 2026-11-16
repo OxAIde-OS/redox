@@ -103,3 +103,13 @@ cleared on EWOULDBLOCK) cut lan75xxd main-loop wake-ups 995k -> 27k for the
 also what picked new frames up quickly; the driver -> netstack fevent path
 takes ~20 ms. Fix that path first (driver-network posts EVENT_READ only
 during tick; see its FIXME). Diff kept in ~/redoxos-arm/handoff/netstack-rx-gate.patch.txt.
+Why the fevent path is slow (kernel, all architectures): a cross-CPU wakeup
+(`context::wakeup_context`) queues the context on the target CPU and sends
+the Wakeup IPI to *all* other CPUs; the IPI handler (x86 and aarch64 alike)
+only moves it to that CPU's local wakeup list. An idle CPU leaves `wfi` and
+runs it at once, a busy one only at its next timer tick (100 Hz -> up to
+10 ms) or when its current context blocks. Under scp every hop of
+driver rx thread -> driver main -> netstack -> sshd can wait a tick.
+Options: preempt on wakeup when the woken context has waited/has priority,
+a shorter tick, or an IPI to the owning CPU only. Shared scheduler change:
+test on the SP3 too.
