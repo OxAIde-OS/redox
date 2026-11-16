@@ -1,17 +1,23 @@
 # Redox on the Avnet Ultra96-V2 (Zynq UltraScale+ ZU3EG)
 
-State 2026-11-15: **M2 reached.** Redox boots from U-Boot (`bootefi`) with
-its **root filesystem on the SD card** (sdhcid, partition 3) and gives a root
-bash on the serial console: 4 Cortex-A53 online, GIC-400, generic timer,
-Cadence UART with RX interrupts, 1.7 GB RAM. Files written survive a reboot
-(`shutdown -r` resets through PSCI). Boot to login ~14 s. The live image
-(everything in RAM) still works (`BOOT=live`, the default of the cycle
-script). No network, USB or display drivers yet.
+State 2026-11-16: **M3 reached: networked, root on SD.** Redox boots from
+U-Boot (`bootefi`) with its root filesystem on the SD card and is reachable
+over the onboard USB Ethernet: DHCP, ping, **SSH as root by key**
+(`ssh root@192.0.2.182`). 4 Cortex-A53, GIC-400, generic timer, Cadence
+UART console, 1.7 GB RAM. Files survive a reboot (`shutdown -r` resets
+through PSCI). Boot to login ~14 s. No display yet.
 
-SD card (sdhcid, devicetree-probed by hwd from the initfs): SDHCI v3, base
-clock 187.5 MHz from `clock-frequency`, card at 25 MHz 4-bit, PIO and polled:
-~11 MB/s reads, ~9 MB/s writes with 1 MiB requests (verified by checksums;
-don't verify through a Redox pipe, pipes corrupt big streams).
+- **SD** (sdhcid, hwd from the initfs): SDHCI v3, base clock 187.5 MHz from
+  `clock-frequency`, high speed 46.9 MHz 4-bit, PIO, polled: ~19 MB/s raw
+  reads, 6-9 MB/s file writes (checksum-verified; don't verify through a
+  Redox pipe, pipes corrupt big streams).
+- **USB** (xhcid platform mode on DWC3 2.90a, hwd from the root fs): USB1
+  `fe300000` host, onboard USB2744 hub, usbhubd.
+- **Ethernet** (lan75xxd, LAN7500 `0424:7500`, MAC from its EEPROM
+  `02:00:00:00:00:05`): 1000 Mbit/s full duplex link, no FCS errors; ping
+  ~7 ms; SSH/scp ~1.0 MiB/s up, ~0.7 MiB/s down (verified). The limit is
+  per-transfer latency in the USB stack (TX is one synchronous bulk write per
+  frame), not CPU.
 
 ## Setup on the board (done once)
 
@@ -71,9 +77,17 @@ console was up.
 | pcid abort | no ECAM, port-I/O fallback `todo!()` | base `e6fb1f47`: empty bus |
 | (preventive) stale instructions | no I-cache sync for executable mappings | kernel `c9f2c732`: `Arch::sync_icache` |
 | uname/ls/cat abort "no filetable fd present" | prebuilt ion (old static relibc) as login shell | config: bash |
+| xHC commands never complete; events at physical 0 (JTAG) | zeroed frames left dirty in the cache, evicted over xhcid's uncached ERST | kernel `a9e234df`: clean+invalidate after zeroing |
+| (preventive) DMA vs doorbell ordering | no barriers between Normal-NC DMA writes and Device MMIO | base `5883823d`: xhcid barriers |
+| hub children: Address Device transaction error | two ports reset at once, two devices at address 0 | base `b9f50c56`: usbhubd serialises reset+address |
+| all 4 CPUs stuck in TLB shootdown under network load | LL/SC livelock: spin loop swapping the same byte as the sender | kernel `cdb902af`: load before swap |
+| ~20 USB transfers/s, 100 ms latency spikes | xhcid cleared IMAN.IP after draining the event ring | base `09e25890`: clear before drain |
+| dtb compatible "snps,dwc3" seen as two strings | dt-interface joined compatibles with ',' | base `81c9c1f0` |
 
 ## Next
 
-- SD: interrupts instead of polling, high speed (50 MHz), ADMA2.
-- LAN7500 USB Ethernet: DWC3 host glue for xhcid + a LAN75xx driver.
+- Network throughput: overlap TX transfers (async bulk-out) in lan75xxd,
+  measure xhcid per-transfer latency.
+- SD: interrupt-driven waits instead of polling (frees a core during I/O), ADMA2.
+- Display (DisplayPort, ZynqMP DPSUB), Wi-Fi (WL1831 on mmc1, SDIO).
 - hwd device-tree probing is done (drivers/dt-interface, hwd.d/*.toml); new platform drivers only need an hwd.toml.
