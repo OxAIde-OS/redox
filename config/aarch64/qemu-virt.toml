@@ -19,6 +19,8 @@ kernel = "source"
 bootloader = "source"
 # timespec/poll-fork fixes
 relibc = "source"
+# Condvar::notify_one stress test (recipes/tests/condvar-stress)
+condvar-stress = "source"
 
 [users.root]
 password = "password"

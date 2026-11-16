@@ -17,6 +17,8 @@ base = "local"
 kernel = "source"
 bootloader = "source"
 relibc = "source"
+# Condvar::notify_one stress test (recipes/tests/condvar-stress)
+condvar-stress = "source"
 # Root's shell. Not ion: the prebuilt ion is statically linked against an
 # older relibc that does not pass AT_REDOX_FILETABLE_FD to the programs it
 # starts, so every program using our source-built libc.so died at start-up

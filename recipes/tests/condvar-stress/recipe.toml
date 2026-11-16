@@ -1,0 +1,8 @@
+[package]
+description = "Stress test for Condvar::notify_one (lost or wrong wake-ups in relibc pthread_cond_signal)"
+
+[source]
+path = "recipes/tests/condvar-stress/project"
+
+[build]
+template = "cargo"
