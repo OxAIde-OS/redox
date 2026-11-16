@@ -19,7 +19,7 @@ don't verify through a Redox pipe, pipes corrupt big streams).
   added in free space, sectors 12584960-13813759 (600 MiB, type 83); MBR backup
   on the FAT partition as `mbr-backup-20261115.bin`. Holds the RedoxFS
   partition of `build/aarch64/ultra96v2/harddrive.img`.
-- FAT partition: `redox/bootaa64.efi` = `bootloader-live.efi`.
+- FAT partition: `redox/bootaa64.efi` = `bootloader-live.efi` (`BOOT=live`) or `bootloader.efi` (`BOOT=disk`), whichever the last cycle wrote.
 - PetaLinux stays the default boot; Redox is started by hand from U-Boot:
   `load mmc 0:1 0x8000000 redox/bootaa64.efi; load mmc 0:1 0x100000 system.dtb; bootefi 0x8000000 0x100000`.
 
@@ -76,4 +76,4 @@ console was up.
 
 - SD: interrupts instead of polling, high speed (50 MHz), ADMA2.
 - LAN7500 USB Ethernet: DWC3 host glue for xhcid + a LAN75xx driver.
-- `hwd` device-tree probing (PLAN.md Phase 1) to start platform drivers.
+- hwd device-tree probing is done (drivers/dt-interface, hwd.d/*.toml); new platform drivers only need an hwd.toml.
