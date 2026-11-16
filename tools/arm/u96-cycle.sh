@@ -5,6 +5,8 @@
 # The console is logged by conserver/uartlog to ~/serial-logs/u96.log.
 #
 #   tools/arm/u96-cycle.sh [--no-build]
+#   BOOT=disk tools/arm/u96-cycle.sh   root filesystem on the SD card (sdhcid)
+#                                      instead of the live image in RAM
 #
 # Needs: the SD card's p3 at sector 12584960 (6145 MiB), an HTTP server
 # serving ~/redoxos-arm/serve on :8099, xsdb from the PetaLinux install.
@@ -36,7 +38,12 @@ fi
 mkdir -p "$SERVE"
 # RedoxFS partition of the image (GPT entry 3: sectors 4096..522239)
 dd if="$OUT/harddrive.img" of="$SERVE/u96-redoxfs.img" bs=512 skip=4096 count=518144 status=none
-cp "$ROOT/recipes/core/bootloader/target/aarch64-unknown-redox/stage/usr/lib/boot/bootloader-live.efi" \
+case "${BOOT:-live}" in
+	live) efi=bootloader-live.efi ;;
+	disk) efi=bootloader.efi ;;
+	*) echo "BOOT must be live or disk"; exit 1 ;;
+esac
+cp "$ROOT/recipes/core/bootloader/target/aarch64-unknown-redox/stage/usr/lib/boot/$efi" \
 	"$SERVE/bootaa64.efi"
 (cd "$SERVE" && sha256sum u96-redoxfs.img bootaa64.efi > SHA256SUMS)
 pgrep -f "http.server 8099" >/dev/null || \

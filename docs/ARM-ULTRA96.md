@@ -1,9 +1,17 @@
 # Redox on the Avnet Ultra96-V2 (Zynq UltraScale+ ZU3EG)
 
-State 2026-11-15: **M1 reached.** Redox boots from U-Boot (`bootefi`) as a
-live image and gives a root bash on the serial console: 4 Cortex-A53 online,
-GIC-400, generic timer, Cadence UART with RX interrupts, 1.7 GB RAM, root
-filesystem in RAM. No storage, network, USB or display drivers yet.
+State 2026-11-15: **M2 reached.** Redox boots from U-Boot (`bootefi`) with
+its **root filesystem on the SD card** (sdhcid, partition 3) and gives a root
+bash on the serial console: 4 Cortex-A53 online, GIC-400, generic timer,
+Cadence UART with RX interrupts, 1.7 GB RAM. Files written survive a reboot
+(`shutdown -r` resets through PSCI). Boot to login ~14 s. The live image
+(everything in RAM) still works (`BOOT=live`, the default of the cycle
+script). No network, USB or display drivers yet.
+
+SD card (sdhcid, devicetree-probed by hwd from the initfs): SDHCI v3, base
+clock 187.5 MHz from `clock-frequency`, card at 25 MHz 4-bit, PIO and polled:
+~11 MB/s reads, ~9 MB/s writes with 1 MiB requests (verified by checksums;
+don't verify through a Redox pipe, pipes corrupt big streams).
 
 ## Setup on the board (done once)
 
@@ -20,6 +28,8 @@ filesystem in RAM. No storage, network, USB or display drivers yet.
 ```sh
 tools/arm/u96-cycle.sh          # build, JTAG reset, write SD from PetaLinux (checksummed), boot Redox
 tools/arm/u96-cycle.sh --no-build
+BOOT=disk tools/arm/u96-cycle.sh   # root on the SD card (bootloader.efi, not -live)
+tools/arm/u96-boot-redox.py        # boot Redox again without rewriting the card
 tail -f ~/serial-logs/u96.log   # console (conserver `u96`, also `console u96`)
 ```
 
@@ -64,6 +74,6 @@ console was up.
 
 ## Next
 
-- Arasan SDHCI driver (root on SD instead of live).
+- SD: interrupts instead of polling, high speed (50 MHz), ADMA2.
 - LAN7500 USB Ethernet: DWC3 host glue for xhcid + a LAN75xx driver.
 - `hwd` device-tree probing (PLAN.md Phase 1) to start platform drivers.
