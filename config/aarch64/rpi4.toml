@@ -1,0 +1,33 @@
+# Raspberry Pi 4 Model B (BCM2711, 4x Cortex-A72, GIC-400), bring-up level
+# M1/M2: console + root filesystem on the SD card (emmc2, sdhcid).
+#
+# Boot chain: Pi EEPROM -> the community Pi 4 UEFI firmware (pftf/RPi4, BSD;
+# includes TF-A, so PSCI starts the secondary cores) copied into this image's
+# EFI partition -> EFI/BOOT/BOOTAA64.EFI (our bootloader). The firmware
+# publishes ACPI only by default; the bootloader takes the board DTB that the
+# VideoCore firmware loads at 0x1f0000 instead (bootloader 126e51e).
+# Console: PL011 UART0 on GPIO 14/15 (pins 8/10), 115200, and the UEFI
+# framebuffer on HDMI. No network driver yet (GENET, VL805 USB are later).
+#
+#   CONFIG_NAME=rpi4 make all; tools/arm/rpi4-image.sh  ->  SD card
+
+include = ["../minimal.toml"]
+
+[general]
+filesystem_size = 512
+# Holds the UEFI firmware and the Pi's boot files as well.
+efi_partition_size = 64
+
+[packages]
+base = "local"
+kernel = "source"
+bootloader = "source"
+relibc = "source"
+# Root's shell: bash, not the prebuilt ion (see ultra96v2.toml).
+bash = {}
+
+[users.root]
+password = "password"
+uid = 0
+gid = 0
+shell = "/usr/bin/bash"
