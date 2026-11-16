@@ -24,6 +24,8 @@ relibc = "source"
 bash = {}
 # SSH (key only) over the onboard LAN7500, configured as in the SP3 image
 openssh = "source"
+# Wi-Fi (Microchip ATWILC3000, driver wilcd in base): firmware
+wilc3000-firmware = "source"
 
 [users.root]
 password = "password"

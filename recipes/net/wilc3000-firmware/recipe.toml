@@ -1,0 +1,17 @@
+[package]
+description = "Microchip ATWILC3000 Wi-Fi firmware (linux-firmware, Microchip redistributable licence)"
+
+[source]
+# Filled by tools/arm/prep-wifi-files.sh (git-ignored: my_*)
+path = "recipes/net/wilc3000-firmware/my_files"
+
+[build]
+template = "custom"
+script = """
+mkdir -p "${COOKBOOK_STAGE}/usr/lib/firmware/microchip" \
+         "${COOKBOOK_STAGE}/usr/lib/firmware/atmel" \
+         "${COOKBOOK_STAGE}/usr/share/licenses/wilc3000-firmware"
+cp "${COOKBOOK_SOURCE}/wilc3000_wifi_firmware.bin" "${COOKBOOK_STAGE}/usr/lib/firmware/microchip/"
+cp "${COOKBOOK_SOURCE}/wilc3000_wifi_firmware.bin" "${COOKBOOK_STAGE}/usr/lib/firmware/atmel/"
+cp "${COOKBOOK_SOURCE}/LICENCE.microchip" "${COOKBOOK_STAGE}/usr/share/licenses/wilc3000-firmware/"
+"""
