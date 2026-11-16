@@ -344,20 +344,24 @@ the new Redox image), B6 (how to share the SSD with linux-host), and pairing tes
   `.125`.
 - `MESA-PORT.md`: its milestones 1–4 are now the fallback plan (§6).
 
-## Networking failover (next, agreed 2026-11-15)
+## Networking failover — DONE 2026-11-15 (verified on the SP3)
 
-Today netstack binds one adapter at start (wired if it shows within 8 s,
-else Wi-Fi) for life: a dead dongle or a replug leaves the SP3
-unreachable although Wi-Fi works. Plan:
-1. netstack opens every `network.*` adapter (eth0, wlan0) and watches for
-   adapters appearing/disappearing (hot-plug); an adapter that errors is
-   dropped, never blocking the stack.
-2. One default route per link, wired preferred; the wired route goes away
-   on carrier loss (axged link state) or when the adapter vanishes, and
-   returns with it. Wi-Fi association state likewise.
-3. dhcpd per interface (each link keeps its own lease).
-4. Test without the user: take the wired link down from the SP3 and check
-   reachability over Wi-Fi, then recovery.
-Already in place: `link::DeviceList` (several devices), per-rule device and
-source in `RouteTable`; single-adapter code only in `main.rs` and
-`scheme/mod.rs`. User side: fixed DHCP leases for both SP3 MACs.
+- netstack uses every `network.*` adapter at once (wired `ethN`, Wi-Fi
+  `wlanN`, names kept per MAC), rescans every 2 s (hot-plug), drops
+  adapters that vanish or keep failing. Routes: link up > longest prefix
+  > metric (eth 100, wlan 600); replies stay on their interface.
+- Drivers report carrier in `/scheme/network.*/link` (axged, e1000d,
+  mrvl8897d); a replugged adapter re-registers as NAME-2.. when the dead
+  driver's name is still taken.
+- dhcpd -d: per-interface leases, re-DHCP when a link returns, renewals;
+  DHCP broadcasts leave only through their own interface.
+- Kernel: calls to a scheme whose daemon died fail with ENODEV instead of
+  hanging forever (was the `ifconfig` hang after unplugging the dongle).
+- netstack no longer spins: listening TCP sockets reported readable all
+  the time (sshd + netstack ~70% CPU).
+- Hardware test: eth0 .234 + wlan0 .121 at boot; cable pull -> eth0 down,
+  ssh over Wi-Fi throughout; dongle pull/replug -> eth0 back with .234.
+- net-guard (`/usr/lib/net-guard.sh`): network experiments roll back by
+  themselves (see SP3-HANDOFF.md).
+Open: Wi-Fi does not re-associate after a drop (mrvl8897d reports link
+down only); fixed DHCP leases for both MACs are still a user-side task.
