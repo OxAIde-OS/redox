@@ -38,14 +38,15 @@ if not args.probe and not args.image:
 cmd = ["qemu-system-x86_64", "-enable-kvm", "-cpu", "host", "-smp", "4", "-m", "2048",
        "-nographic", "-vga", "none", "-monitor", "none", "-serial", "stdio",
        "-drive", f"file={args.vm},format=raw,if=none,id=boot,snapshot=on",
-       "-device", "nvme,drive=boot,serial=REDOXBOOT",
+       "-device", "nvme,drive=boot,serial=REDOXBOOT,bootindex=0",
        "-device", "qemu-xhci,id=xhci"]
 if args.image:
     cmd += ["-drive", f"file={os.path.abspath(args.image)},format=raw,if=none,id=src,readonly=on",
             "-device", "nvme,drive=src,serial=SDIMAGE"]
 if not args.no_usb:
     vid, pid = args.usb.split(":")
-    cmd += ["-device", f"usb-host,bus=xhci.0,vendorid=0x{vid},productid=0x{pid}"]
+    # bootindex keeps SeaBIOS from booting whatever is on the card.
+    cmd += ["-device", f"usb-host,bus=xhci.0,vendorid=0x{vid},productid=0x{pid},bootindex=9"]
 
 log = open(args.log, "wb")
 pid, fd = pty.fork()
