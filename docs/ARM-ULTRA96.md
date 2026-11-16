@@ -113,3 +113,17 @@ driver rx thread -> driver main -> netstack -> sshd can wait a tick.
 Options: preempt on wakeup when the woken context has waited/has priority,
 a shorter tick, or an IPI to the owning CPU only. Shared scheduler change:
 test on the SP3 too.
+
+### Network performance work, 2026-11-16 (8 MiB scp, tools/arm/u96-nettest.sh)
+| step | up/down MiB/s | idle ping | notes |
+|---|---|---|---|
+| start of day | 0.07/0.07 | 247 ms | TLB livelock fixed first |
+| xhcid EINT/IP before drain (base 09e25890) | 1.05/0.71 | 7 ms | |
+| lan75xxd batched tx (base) | 1.33/1.30 | 5.8 ms | |
+| scheduler: wakeup preemption, IPI to owner, 2.25 ms tick (kernel 8c458a4c) | 1.69/1.70 | 4.2 ms | |
+| netstack listener fix (surface-pro3 cf0a2e2b = arm64 c5418d52) | 1.69/1.68 | 3.7 ms | idle tcp requests 14,500/s -> 0 |
+| WaitQueue::send wakes one (kernel 4caaff05 + 23270569) | 1.82-1.88/1.82-1.84 | 2.6 ms | xhcid CPU 6.2 -> 1.1 s/10 s |
+Remaining CPU per 10 s of upload: lan75xxd ~1.5 s, xhcid ~1.1 s, netstack
+~1.0 s: the cores are mostly idle, so the limit is per-transfer latency
+(one bulk transfer in flight per direction, ~3.6 scheme requests each with
+JSON). Open: relibc Cond::signal is a broadcast (src/sync/cond.rs).
