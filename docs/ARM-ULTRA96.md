@@ -8,9 +8,11 @@ UART console, 1.7 GB RAM. Files survive a reboot (`shutdown -r` resets
 through PSCI). Boot to login ~14 s. No display yet.
 
 - **SD** (sdhcid, hwd from the initfs): SDHCI v3, base clock 187.5 MHz from
-  `clock-frequency`, high speed 46.9 MHz 4-bit, PIO, polled: ~19 MB/s raw
-  reads, 6-9 MB/s file writes (checksum-verified; don't verify through a
-  Redox pipe, pipes corrupt big streams).
+  `clock-frequency`, high speed 46.9 MHz 4-bit, PIO, interrupt-driven waits
+  (200 us poll, then sleep): ~19 MB/s raw reads, ~6 MB/s cold file reads
+  through redoxfs, 6-9 MB/s file writes (checksum-verified; don't verify
+  through a Redox pipe, pipes corrupt big streams). The remaining sdhcid CPU
+  time (~0.3 core while reading) is the PIO word copy; ADMA2 removes it.
 - **USB** (xhcid platform mode on DWC3 2.90a, hwd from the root fs): USB1
   `fe300000` host, onboard USB2744 hub, usbhubd.
 - **Ethernet** (lan75xxd, LAN7500 `0424:7500`, MAC from its EEPROM
@@ -88,6 +90,6 @@ console was up.
 
 - Network throughput: overlap TX transfers (async bulk-out) in lan75xxd,
   measure xhcid per-transfer latency.
-- SD: interrupt-driven waits instead of polling (frees a core during I/O), ADMA2.
+- SD: ADMA2 (the PIO copy is the remaining CPU cost).
 - Display (DisplayPort, ZynqMP DPSUB), Wi-Fi (WL1831 on mmc1, SDIO).
 - hwd device-tree probing is done (drivers/dt-interface, hwd.d/*.toml); new platform drivers only need an hwd.toml.
