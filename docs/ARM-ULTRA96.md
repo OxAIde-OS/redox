@@ -94,3 +94,12 @@ console was up.
 - Display (DisplayPort, ZynqMP DPSUB).
 - Wi-Fi on mmc1 `ff170000`: SDIO ID 0x0296:0x5347 (Microchip WILC1000/3000 family; read 2026-11-16), one SDIO function. It only answers after its enable line MIO7 (WIFI_EN, active-low reset) is pulsed low then high: `U96_UBOOT_PRE="gpio clear 7; sleep 0.1; gpio set 7; sleep 0.1"` for u96-cycle.sh / u96-boot-redox.py. Redox needs a ZynqMP GPIO driver to do this itself. No non-GPL WILC host driver is known; firmware is wilc3000_wifi_firmware.bin (linux-firmware).
 - hwd device-tree probing is done (drivers/dt-interface, hwd.d/*.toml); new platform drivers only need an hwd.toml.
+
+### netstack RX gating experiment (2026-11-16, not kept)
+Reading the network device only after a driver "readable" event (flag
+cleared on EWOULDBLOCK) cut lan75xxd main-loop wake-ups 995k -> 27k for the
+8 MiB up+down test, but ping rose 5.8 -> 23.7 ms and throughput fell
+(1.33/1.30 -> 0.98/1.20 MiB/s): the empty reads on every socket poll were
+also what picked new frames up quickly; the driver -> netstack fevent path
+takes ~20 ms. Fix that path first (driver-network posts EVENT_READ only
+during tick; see its FIXME). Diff kept in ~/redoxos-arm/handoff/netstack-rx-gate.patch.txt.
