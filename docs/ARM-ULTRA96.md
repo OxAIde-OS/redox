@@ -91,5 +91,5 @@ console was up.
 - Network throughput: overlap TX transfers (async bulk-out) in lan75xxd,
   measure xhcid per-transfer latency.
 - SD: ADMA2 (the PIO copy is the remaining CPU cost).
-- Display (DisplayPort, ZynqMP DPSUB), Wi-Fi (WL1831 on mmc1, SDIO).
+- Display (DisplayPort, ZynqMP DPSUB), Wi-Fi on mmc1 (SDIO; the V2 is documented with a Microchip WILC3000, the V1 had a TI WL1831: not yet read from the chip).
 - hwd device-tree probing is done (drivers/dt-interface, hwd.d/*.toml); new platform drivers only need an hwd.toml.
