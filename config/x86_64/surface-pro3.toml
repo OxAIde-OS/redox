@@ -228,26 +228,86 @@ cmd = "/usr/lib/drivers/i2chidd"
 type = "oneshot_async"
 """
 
+# Network experiments roll themselves back: deploy new network binaries,
+# keep the last good ones in /root/net-good, touch /etc/net-guard.armed and
+# reboot. If no interface gets an address within 120 s, the good files are
+# restored and the SP3 reboots (failed boot's log: /var/log/boot/boot.1.log).
+[[files]]
+path = "/usr/lib/net-guard.sh"
+mode = 0o755
+data = """
+#!/usr/bin/env bash
+# net-guard: roll back a network experiment that leaves the SP3 offline.
+# Armed by /etc/net-guard.armed (created when new network binaries are
+# deployed). If 120 s after boot no interface has an address, copy the
+# known-good files from /root/net-good back into place, disarm, and
+# reboot: the SP3 comes back reachable and the failed boot's log is in
+# /var/log/boot/boot.1.log. Disarms itself on success as well.
+[ -e /etc/net-guard.armed ] || exit 0
+log() { echo "net-guard: $*"; echo "net-guard: $*" > /scheme/debug; }
+sleep 120
+ifs=$(ls /scheme/netcfg/ifaces 2>/dev/null)
+[ -n "$ifs" ] || ifs="eth0 eth1 wlan0"
+for i in $ifs; do
+    a=$(cat /scheme/netcfg/ifaces/$i/addr/list 2>/dev/null | head -1)
+    case "$a" in
+        ""|"Not configured"*|"Device not found"*) ;;
+        *) log "$i has $a: network OK, disarming"; rm -f /etc/net-guard.armed; exit 0 ;;
+    esac
+done
+log "no address after 120 s: restoring /root/net-good and rebooting"
+rm -f /etc/net-guard.armed
+[ -f /root/net-good/netstack ] && cp /root/net-good/netstack /usr/bin/netstack
+[ -f /root/net-good/dhcpd ] && cp /root/net-good/dhcpd /usr/bin/dhcpd
+for d in axged mrvl8897d e1000d; do
+    [ -f /root/net-good/$d ] && cp /root/net-good/$d /usr/lib/drivers/$d
+done
+[ -f /root/net-good/10_dhcpd.service ] && cp /root/net-good/10_dhcpd.service /usr/lib/init.d/10_dhcpd.service
+sleep 3
+shutdown -r
+"""
+
+[[files]]
+path = "/usr/lib/init.d/95_net_guard.service"
+data = """
+[unit]
+description = "Roll back a network experiment that leaves the SP3 offline"
+
+[service]
+cmd = "bash"
+args = ["/usr/lib/net-guard.sh"]
+type = "oneshot_async"
+"""
+
 # Show the DHCP-assigned address on the console so you know where to ssh.
 [[files]]
 path = "/usr/lib/show-ip.sh"
 mode = 0o755
 data = """
 #!/usr/bin/env bash
+# Every interface (eth0, wlan0, ...) with an address, once any has one.
 for i in $(seq 1 45); do
-    addr=$(cat /scheme/netcfg/ifaces/eth0/addr/list 2>/dev/null | head -1)
-    case "$addr" in
-        ""|10.0.2.15*) sleep 2 ;;
-        *)
-            ip=${addr%%/*}
-            echo
-            echo "######################################################"
-            echo "# Network up: $addr"
-            echo "# Connect with:  ssh user@$ip"
-            echo "######################################################"
-            exit 0
-            ;;
-    esac
+    found=""
+    ifs=$(ls /scheme/netcfg/ifaces 2>/dev/null)
+    [ -n "$ifs" ] || ifs="eth0 eth1 wlan0"
+    for ifc in $ifs; do
+        addr=$(cat /scheme/netcfg/ifaces/$ifc/addr/list 2>/dev/null | head -1)
+        case "$addr" in
+            ""|"Not configured"*|10.0.2.15*) ;;
+            *) found="$found $ifc=$addr" ;;
+        esac
+    done
+    if [ -n "$found" ]; then
+        echo
+        echo "######################################################"
+        for f in $found; do
+            ifc=${f%%=*}; addr=${f#*=}; ip=${addr%%/*}
+            echo "# $ifc up: $addr   ssh user@$ip"
+        done
+        echo "######################################################"
+        exit 0
+    fi
+    sleep 2
 done
 echo "show-ip: no DHCP address after 90 s (cable? adapter?)"
 """
