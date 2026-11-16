@@ -145,3 +145,10 @@ mode = 0o600
 postinstall = true
 uid = 0
 gid = 0
+
+# xhcid: spawn class drivers from a single-threaded helper (base xhcid
+# spawner.rs). Forking the multi-threaded xhcid directly hung 1-3 of 10
+# boots (relibc fork copies locks held by other threads); 10/10 with this.
+[[files]]
+path = "/etc/xhcid-spawner"
+data = ""
