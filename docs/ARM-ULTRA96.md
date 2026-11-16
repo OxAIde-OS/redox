@@ -91,5 +91,6 @@ console was up.
 - Network throughput: overlap TX transfers (async bulk-out) in lan75xxd,
   measure xhcid per-transfer latency.
 - SD: ADMA2 (the PIO copy is the remaining CPU cost).
-- Display (DisplayPort, ZynqMP DPSUB), Wi-Fi on mmc1 (SDIO; the V2 is documented with a Microchip WILC3000, the V1 had a TI WL1831: not yet read from the chip).
+- Display (DisplayPort, ZynqMP DPSUB).
+- Wi-Fi on mmc1 `ff170000`: SDIO ID 0x0296:0x5347 (Microchip WILC1000/3000 family; read 2026-11-16), one SDIO function. It only answers after its enable line MIO7 (WIFI_EN, active-low reset) is pulsed low then high: `U96_UBOOT_PRE="gpio clear 7; sleep 0.1; gpio set 7; sleep 0.1"` for u96-cycle.sh / u96-boot-redox.py. Redox needs a ZynqMP GPIO driver to do this itself. No non-GPL WILC host driver is known; firmware is wilc3000_wifi_firmware.bin (linux-firmware).
 - hwd device-tree probing is done (drivers/dt-interface, hwd.d/*.toml); new platform drivers only need an hwd.toml.
