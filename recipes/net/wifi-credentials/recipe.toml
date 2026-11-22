@@ -1,0 +1,19 @@
+[package]
+description = "Wi-Fi network credentials configuration for Raspberry Pi 4"
+
+[source]
+path = "recipes/net/wifi-credentials/my_files"
+
+[build]
+template = "custom"
+script = """
+mkdir -p "${COOKBOOK_STAGE}/etc/net"
+chmod 700 "${COOKBOOK_STAGE}/etc/net"
+if [ -f "${COOKBOOK_SOURCE}/wifi.toml" ]; then
+    cp "${COOKBOOK_SOURCE}/wifi.toml" "${COOKBOOK_STAGE}/etc/net/wifi.toml"
+    chmod 600 "${COOKBOOK_STAGE}/etc/net/wifi.toml"
+elif [ -f "${COOKBOOK_SOURCE}/wifi.toml.example" ]; then
+    cp "${COOKBOOK_SOURCE}/wifi.toml.example" "${COOKBOOK_STAGE}/etc/net/wifi.toml"
+    chmod 600 "${COOKBOOK_STAGE}/etc/net/wifi.toml"
+fi
+"""

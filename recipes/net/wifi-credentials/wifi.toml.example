@@ -1,0 +1,3 @@
+# Wi-Fi network credentials for Raspberry Pi 4 (bwfmd)
+ssid = "MyNetwork"
+psk = "SecretPassword"

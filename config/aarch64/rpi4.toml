@@ -30,6 +30,8 @@ bash = {}
 openssh = "source"
 # Broadcom BCM43455 Wi-Fi firmware
 brcm-firmware = {}
+# Wi-Fi network credentials
+wifi-credentials = {}
 
 [users.root]
 password = "password"
