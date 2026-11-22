@@ -1,0 +1,17 @@
+[package]
+description = "Broadcom/Cypress BCM43455 (CYW43455) Wi-Fi firmware, NVRAM and CLM for the Raspberry Pi 4 (Raspberry Pi firmware-nonfree, Cypress redistributable licence)"
+
+[source]
+# git-ignored (my_*): copy brcmfmac43455-sdio.raspberrypi,4-model-b.{bin,txt,clm_blob}
+# from the Pi's /lib/firmware/brcm (kept in ~/redoxos-arm/ref/rpi4-wifi/firmware)
+# under the plain names brcmfmac43455-sdio.{bin,txt,clm_blob}.
+path = "recipes/net/brcm-firmware/my_files"
+
+[build]
+template = "custom"
+script = """
+mkdir -p "${COOKBOOK_STAGE}/usr/lib/firmware/brcm"
+cp "${COOKBOOK_SOURCE}/brcmfmac43455-sdio.bin" "${COOKBOOK_STAGE}/usr/lib/firmware/brcm/"
+cp "${COOKBOOK_SOURCE}/brcmfmac43455-sdio.txt" "${COOKBOOK_STAGE}/usr/lib/firmware/brcm/"
+cp "${COOKBOOK_SOURCE}/brcmfmac43455-sdio.clm_blob" "${COOKBOOK_STAGE}/usr/lib/firmware/brcm/"
+"""

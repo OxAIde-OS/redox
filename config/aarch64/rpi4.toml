@@ -28,6 +28,8 @@ relibc = "source"
 bash = {}
 # SSH (key only) over the onboard GENET Ethernet (genetd)
 openssh = "source"
+# Broadcom BCM43455 Wi-Fi firmware
+brcm-firmware = {}
 
 [users.root]
 password = "password"
