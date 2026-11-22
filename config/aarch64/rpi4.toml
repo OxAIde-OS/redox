@@ -26,13 +26,6 @@ relibc = "source"
 # Root's shell: bash, not the prebuilt ion (see ultra96v2.toml).
 bash = {}
 
-# No Pi 4 network driver yet (GENET, VL805 USB): don't make every boot wait
-# netstack's default 45 s for an adapter before the login prompt.
-# Remove when GENET exists.
-[[files]]
-path = "/etc/net/adapter_wait"
-data = "2\n"
-
 [users.root]
 password = "password"
 uid = 0
