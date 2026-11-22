@@ -15,6 +15,11 @@ autotools_recursive_regenerate
 template = "custom"
 dependencies = ["zlib"]
 script = """
-DYNAMIC_STATIC_INIT
+DYNAMIC_INIT
+if [ "${COOKBOOK_DYNAMIC}" = "1" ]; then
+    COOKBOOK_CMAKE_FLAGS+=(
+        -DPNG_STATIC=OFF
+    )
+fi
 cookbook_cmake
 """
