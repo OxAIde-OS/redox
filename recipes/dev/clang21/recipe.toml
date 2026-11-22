@@ -10,11 +10,9 @@ dependencies = [
     "llvm21",
 ]
 dev-dependencies = [
-    "libstdcxx", # no idea
+    "libstdcxx",
     "llvm21.dev",
     "llvm21.runtime",
-    "host:xz",
-    "host:libarchive",  # workaround for cmake error
 ]
 script = """
 DYNAMIC_INIT
@@ -27,6 +25,7 @@ COOKBOOK_CMAKE_FLAGS+=(
     -DCLANG_LINK_CLANG_DYLIB=ON
     -DLIBCLANG_BUILD_STATIC=1
     -DLLVM_BUILD_UTILS=On
+    -DLLVM_LINK_LLVM_DYLIB=On
 
 # the shared options from llvm
     -DCMAKE_CXX_FLAGS="--std=gnu++11"
@@ -83,6 +82,8 @@ else
 
 fi
 
+ln -s clang-21 "$COOKBOOK_STAGE/usr/bin/${GNU_TARGET}-clang"
+ln -s clang-21 "$COOKBOOK_STAGE/usr/bin/${GNU_TARGET}-clang++"
 """
 
 [[optional-packages]]
