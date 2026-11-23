@@ -28,6 +28,8 @@ bash = {}
 openssh = "source"
 # Wi-Fi (Microchip ATWILC3000, driver wilcd in base): firmware
 wilc3000-firmware = "source"
+# Wi-Fi network credentials (/etc/net/wifi.toml)
+wifi-credentials = {}
 
 [users.root]
 password = "password"
