@@ -248,3 +248,23 @@ diff -ruwN source/openbsd-compat/openbsd-compat.h source-new/openbsd-compat/open
 +#endif /* __redox__ */
 +
  #endif /* _OPENBSD_COMPAT_H */
+diff -ruwN source/entropy.c source-new/entropy.c
+--- source/entropy.c	2026-11-23
++++ source-new/entropy.c	2026-11-23
+@@ -114,6 +114,16 @@
+ {
+ 	uint32_t rnd[256];
+ 
++#ifdef __redox__
++	/*
++	 * Redox: the listener's second reseed after fork crashes inside OpenSSL's DRBG
++	 * (EVP_RAND_reseed -> ctr_df -> EVP_CipherInit_ex with a NULL context), killing sshd after
++	 * the first login. The parent's PID does not change and the child re-execs
++	 * (sshd-session seeds itself), so nothing needs reseeding here.
++	 */
++	return;
++#endif
++
+ #ifdef WITH_OPENSSL
+ 	RAND_poll();
+ #endif
