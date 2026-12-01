@@ -7,7 +7,8 @@
 //! handler deliberately clobbers every caller-saved register, xmm0-15 and MXCSR, so a trampoline
 //! that does not save/restore properly (the aarch64 x1/x2 swap of #7 was this class) is caught.
 //!
-//! usage: sigregs-test [seconds=10] [alarm_interval_us=300]
+//! usage: sigregs-test [seconds=10] [alarm_interval_us=300] [usr1_interval_us=700 (0: no helper)] [fork_every=8 (0: none)]
+//! A quiet run (`sigregs-test 20 100000 0 0`) measures the delivery latency without flooding the process manager.
 use std::arch::{asm, global_asm};
 use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::time::{Duration, Instant};
@@ -752,6 +753,10 @@ fn main() {
     let args: Vec<String> = std::env::args().collect();
     let secs: u64 = args.get(1).and_then(|s| s.parse().ok()).unwrap_or(10);
     let alarm_us: i64 = args.get(2).and_then(|s| s.parse().ok()).unwrap_or(300);
+    // usr1_us: SIGUSR1 interval of the second helper (0 = no SIGUSR1/SIGCHLD helper at all);
+    // fork_every: fork a child (SIGCHLD) every N helper iterations (0 = never).
+    let usr1_us: u64 = args.get(3).and_then(|s| s.parse().ok()).unwrap_or(700);
+    let fork_every: u64 = args.get(4).and_then(|s| s.parse().ok()).unwrap_or(8);
     let avx = std::arch::is_x86_feature_detected!("avx");
     println!("sigregs-test: {secs} s, SIGALRM (thread) every {alarm_us} us, helper thread SIGUSR1 + SIGCHLD, AVX {avx}");
 
@@ -770,10 +775,10 @@ fn main() {
             libc::pthread_sigmask(libc::SIG_BLOCK, &set, std::ptr::null_mut());
         }
         let mut n = 0u64;
-        while !STOP.load(Ordering::Relaxed) {
+        while usr1_us != 0 && !STOP.load(Ordering::Relaxed) {
             unsafe {
                 libc::pthread_kill(main_thread as libc::pthread_t, libc::SIGUSR1);
-                if n % 8 == 0 {
+                if fork_every != 0 && n % fork_every == 0 {
                     let pid = libc::fork();
                     if pid == 0 {
                         libc::_exit(0);
@@ -784,7 +789,7 @@ fn main() {
                 }
             }
             n += 1;
-            std::thread::sleep(Duration::from_micros(700));
+            std::thread::sleep(Duration::from_micros(usr1_us));
         }
     });
 
