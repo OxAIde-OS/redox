@@ -513,11 +513,13 @@ mkdir -p "$XDG_RUNTIME_DIR" "$XDG_CONFIG_HOME" "$XDG_DATA_HOME" "$XDG_CACHE_HOME
 chmod 700 "$XDG_RUNTIME_DIR" 2>/dev/null
 glib-compile-schemas /usr/share/glib-2.0/schemas/ 2>/dev/null
 LOGD=$XDG_RUNTIME_DIR
-# Default wallpaper: the PNG cosmic-bg expects is not in the image, so use a solid colour.
+# Default wallpaper: the PNG cosmic-bg expects is not in the image, so use a solid colour. RON writes the
+# [f32; 3] colour as a tuple: Single((r, g, b)) (a list `[..]` fails to parse and cosmic-bg silently
+# falls back to the missing PNG).
 BGD=$XDG_CONFIG_HOME/cosmic/com.system76.CosmicBackground/v1
-if ! grep -q 'Color' $BGD/all 2>/dev/null; then
+if ! grep -q 'Single((' $BGD/all 2>/dev/null; then
     mkdir -p $BGD
-    echo '(output: "all", source: Color(Single([0.10, 0.16, 0.26])), filter_by_theme: false, rotation_frequency: 3600)' > $BGD/all
+    echo '(output: "all", source: Color(Single((0.10, 0.16, 0.26))), filter_by_theme: false, rotation_frequency: 3600)' > $BGD/all
     echo 'true' > $BGD/same-on-all
 fi
 echo "sp3-session: user $(id -un) uid $UID_ HOME=$HOME PATH=$PATH" > $LOGD/sp3-session.log
