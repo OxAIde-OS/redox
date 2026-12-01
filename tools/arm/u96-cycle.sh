@@ -23,7 +23,7 @@ OUT=$ROOT/build/aarch64/ultra96v2
 for r in kernel relibc bootloader redoxfs; do
 	src=$ROOT/recipes/core/$r/source
 	head=$(git -C "$src" rev-parse HEAD)
-	remote=$(git -C "$src" ls-remote fork refs/heads/arm64 2>/dev/null | cut -f1)
+	remote=$(git -C "$src" ls-remote fork "refs/heads/$(git -C "$src" rev-parse --abbrev-ref HEAD)" 2>/dev/null | cut -f1)
 	if [ "$head" != "$remote" ]; then
 		echo "$r: HEAD $head is not what the server has ($remote): push first"
 		exit 1

@@ -13,7 +13,7 @@
 #   --linux-only   stop after updating the card (leave the Pi in Linux)
 #
 # Environment (defaults in brackets):
-#   K64F_HOST [192.0.2.217]   K64F_PORT [2322]
+#   K64F_HOST [k64f]   K64F_PORT [2322]
 #   PI_HOST [192.0.2.242]     PI_USER [localadmin]  (needs passwordless sudo)
 #   CONSOLE_LOG [/var/log/conserver.d/rpi4.log]
 #   BOOT_TIMEOUT [240]  seconds to reach the Redox login after the reset
@@ -25,7 +25,7 @@
 set -euo pipefail
 
 ROOT=$(cd "$(dirname "$0")/../.." && pwd)
-K64F_HOST=${K64F_HOST:-192.0.2.217}
+K64F_HOST=${K64F_HOST:-k64f}
 K64F_PORT=${K64F_PORT:-2322}
 PI_HOST=${PI_HOST:-192.0.2.242}
 PI_USER=${PI_USER:-localadmin}
@@ -121,7 +121,7 @@ if [ "$BUILD" = 1 ]; then
 	for r in kernel relibc bootloader redoxfs; do
 		src=$ROOT/recipes/core/$r/source
 		head=$(git -C "$src" rev-parse HEAD)
-		remote=$(git -C "$src" ls-remote fork refs/heads/arm64 2>/dev/null | cut -f1)
+		remote=$(git -C "$src" ls-remote fork "refs/heads/$(git -C "$src" rev-parse --abbrev-ref HEAD)" 2>/dev/null | cut -f1)
 		if [ "$head" != "$remote" ]; then
 			die "$r: HEAD $head is not what the server has ($remote): push first"
 		fi
