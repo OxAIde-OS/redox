@@ -1,0 +1,6 @@
+# rpi4 with 1024 KiB TCP socket buffers (window scaling). Refs old-tracker#8
+include = ["rpi4.toml"]
+
+[[files]]
+path = "/etc/net/tcp_buf"
+data = "1024\n"

@@ -1,0 +1,6 @@
+# qemu-virt-ssh with 1 MiB TCP buffers. Refs old-tracker#8
+include = ["qemu-virt-ssh.toml"]
+
+[[files]]
+path = "/etc/net/tcp_buf"
+data = "1024\n"

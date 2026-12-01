@@ -1,0 +1,6 @@
+# ultra96v2 with 256 KiB TCP socket buffers (window scaling). Refs old-tracker#8
+include = ["ultra96v2.toml"]
+
+[[files]]
+path = "/etc/net/tcp_buf"
+data = "256\n"
