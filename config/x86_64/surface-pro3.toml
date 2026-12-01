@@ -31,7 +31,7 @@ osdemo = {}
 
 # COSMIC session (sp3-session): cosmic-comp (winit backend, a fullscreen Orbital
 # window rendering through Mesa) + panel, app launcher and background.
-# Fallback: plain Orbital (orblogin launcher) if /etc/cosmic-session.disable exists
+# Login via orblogin. Fallback: the classic Orbital launcher if /etc/cosmic-session.disable exists
 # or cosmic-comp exits. Panel: user/cosmic-panel (no D-Bus, see recipe).
 cosmic-comp = {}
 cosmic-panel = {}
@@ -458,7 +458,7 @@ requires_weak = [
 path = "/usr/lib/init.d/20_orbital"
 data = """
 requires_weak 10_net.target 20_audiod.service
-nowait VT=3 orbital sp3-session
+nowait VT=3 orbital orblogin sp3-session
 """
 
 [[files]]
@@ -467,8 +467,10 @@ mode = 0o755
 data = '''
 #!/usr/bin/env bash
 # COSMIC session on Orbital; falls back to the classic Orbital desktop.
+# Already logged in (orblogin runs this as the user): fall back to the
+# classic Orbital launcher without asking again.
 if [ -e /etc/cosmic-session.disable ]; then
-    exec orblogin launcher
+    exec launcher
 fi
 
 unset DISPLAY
@@ -491,7 +493,7 @@ glib-compile-schemas /usr/share/glib-2.0/schemas/ 2>/dev/null
 
 cosmic-comp wayland-session >/tmp/cosmic-comp.log 2>&1
 # cosmic-comp ended or failed to start: classic desktop
-exec orblogin launcher
+exec launcher
 '''
 
 # Servo: hardware GL (crocus) by default. The package's launcher forced
@@ -532,7 +534,8 @@ data = '''
 #!/usr/bin/env bash
 cosmic-bg >/tmp/cosmic-bg.log 2>&1 &
 cosmic-panel >/tmp/cosmic-panel.log 2>&1 &
-cosmic-app-library run >/tmp/cosmic-app-library.log 2>&1 &
+# `cosmic-app-library run` exits after launching an app: bring it back.
+( while :; do cosmic-app-library run >>/tmp/cosmic-app-library.log 2>&1; sleep 1; done ) &
 wait
 '''
 
