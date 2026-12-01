@@ -476,7 +476,11 @@ if [ -e /etc/cosmic-session.disable ]; then
     exec launcher
 fi
 
-unset DISPLAY
+# Orbital exports DISPLAY=orbital:99.0 and ORBITAL_DISPLAY; orbclient based clients
+# (winit-orbital as used by cosmic-term, servo) need DISPLAY. Keep it (fallbacks if lost).
+: "${DISPLAY:=orbital:99.0}"
+: "${ORBITAL_DISPLAY:=/scheme/orbital}"
+export DISPLAY ORBITAL_DISPLAY
 export COSMIC_BACKEND=winit
 # orblogin sets HOME/USER for the logged-in account (normally uid 1000, not root).
 : "${HOME:=/root}"
@@ -551,6 +555,18 @@ data = """
     WebBrowser: "servo",
 }
 """
+
+# Run a GUI program from a shell that is not part of the Orbital session (ssh testing):
+#   sp3-gui servo
+[[files]]
+path = "/usr/bin/sp3-gui"
+mode = 0o755
+data = '''
+#!/usr/bin/env bash
+export DISPLAY=orbital:99.0
+export ORBITAL_DISPLAY=/scheme/orbital
+exec "$@"
+'''
 
 # One app library at a time: Super (or Super+A) opens it, a second press
 # while it is open does nothing.
