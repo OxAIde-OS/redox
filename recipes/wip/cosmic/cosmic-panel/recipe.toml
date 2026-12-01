@@ -1,8 +1,7 @@
 #TODO fix bad wayland performance
 [source]
-git = "https://github.com/jackpot51/cosmic-panel"
-branch = "redox"
-shallow_clone = true
+git = "https://github.com/OxAIde-OS/cosmic-panel.git"
+branch = "surface-pro3"
 [build]
 template = "custom"
 dependencies = [

@@ -29,6 +29,18 @@ mesa-glu = {}
 gears = {}
 osdemo = {}
 
+# COSMIC session (sp3-session): cosmic-comp (winit backend, a fullscreen Orbital
+# window rendering through Mesa) + panel, app launcher and background.
+# Fallback: plain Orbital (orblogin launcher) if /etc/cosmic-session.disable exists
+# or cosmic-comp exits. Panel: user/cosmic-panel (no D-Bus, see recipe).
+cosmic-comp = {}
+cosmic-panel = {}
+cosmic-app-library = {}
+cosmic-bg = {}
+xkeyboard-config = {}
+"pop-icon-theme.cursors" = {}
+libxcursor = {}
+
 # Lost-wakeup stress test for futex-based std primitives (see executor.rs in xhcid)
 futex-stress = "source"
 
@@ -437,6 +449,59 @@ requires_weak = [
     "getty@4.service",
     "getty@5.service",
 ]
+"""
+
+# Orbital runs the COSMIC session script, which falls back to the classic desktop.
+[[files]]
+path = "/usr/lib/init.d/20_orbital"
+data = """
+requires_weak 10_net.target 20_audiod.service
+nowait VT=3 orbital sp3-session
+"""
+
+[[files]]
+path = "/usr/bin/sp3-session"
+mode = 0o755
+data = '''
+#!/usr/bin/env bash
+# COSMIC session on Orbital; falls back to the classic Orbital desktop.
+if [ -e /etc/cosmic-session.disable ]; then
+    exec orblogin launcher
+fi
+
+unset DISPLAY
+export COSMIC_BACKEND=winit
+export HOME=/root
+export RUST_BACKTRACE=1
+export RUST_LOG=warn
+export XCURSOR_THEME=Pop
+export XDG_RUNTIME_DIR=/tmp/run/user/0
+mkdir -p /tmp/run/user/0
+glib-compile-schemas /usr/share/glib-2.0/schemas/ 2>/dev/null
+
+cosmic-comp wayland-session >/tmp/cosmic-comp.log 2>&1
+# cosmic-comp ended or failed to start: classic desktop
+exec orblogin launcher
+'''
+
+# Started by cosmic-comp inside its Wayland session.
+[[files]]
+path = "/usr/bin/wayland-session"
+mode = 0o755
+data = '''
+#!/usr/bin/env bash
+cosmic-bg >/tmp/cosmic-bg.log 2>&1 &
+cosmic-panel >/tmp/cosmic-panel.log 2>&1 &
+cosmic-app-library run >/tmp/cosmic-app-library.log 2>&1 &
+wait
+'''
+
+[[files]]
+path = "/etc/gtk-3.0/settings.ini"
+data = """
+[Settings]
+gtk-cursor-theme-name = "Pop"
+gtk-icon-theme-name = "Cosmic"
 """
 
 # Show the desktop (VT 3) once booted. Boot log: Win+F1; logins: Win+F2/F4/F5.
