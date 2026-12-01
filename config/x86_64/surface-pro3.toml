@@ -649,6 +649,39 @@ gtk-icon-theme-name = "Cosmic"
 # (No 'inputd -A <vt>' here: Orbital activates its own VT itself; a fixed number activated a console VT instead.)
 
 
+# Try-boot (bootloader fork): usr/lib/boot/{kernel,initfs}.try are started once; a try that reaches
+# userspace and survives a minute is promoted here (stable -> .prev, .try -> stable). The bootloader tells
+# us it booted the try files with BOOT_TRY=1 in /scheme/sys/env. Without that nothing happens.
+[[files]]
+path = "/usr/lib/init.d/95_boot_promote.service"
+data = """
+[unit]
+description = "Promote a successfully booted try kernel/initfs"
+
+[service]
+cmd = "/usr/bin/sp3-boot-promote"
+type = "oneshot_async"
+"""
+
+[[files]]
+path = "/usr/bin/sp3-boot-promote"
+mode = 0o755
+data = '''
+#!/usr/bin/env bash
+grep -q '^BOOT_TRY=1' /scheme/sys/env 2>/dev/null || exit 0
+B=/usr/lib/boot
+sleep 60
+# renames only (no 29 MB copy on the SD): stable -> .prev, .try -> stable
+for f in kernel initfs; do
+    if [ -f $B/$f.try ]; then
+        rm -f $B/$f.prev
+        mv $B/$f $B/$f.prev
+        mv $B/$f.try $B/$f
+        echo "sp3-boot-promote: promoted $f.try" >> /var/log/boot-promote.log 2>/dev/null
+    fi
+done
+'''
+
 # Diagnostic snapshot to the boot stick (tools/sp3/sp3-diag; keep in sync).
 [[files]]
 path = "/usr/bin/sp3-diag"
