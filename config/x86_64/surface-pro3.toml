@@ -549,7 +549,9 @@ mode = 0o755
 postinstall = true
 data = '''
 #!/usr/bin/env bash
-if [ -e /etc/servo-softpipe ]; then
+# softpipe is the only rasteriser that paints web content (llvmpipe shows a white page and a stuck UI,
+# even single-threaded). touch /etc/servo-gl to use Mesa's default driver instead.
+if [ ! -e /etc/servo-gl ]; then
     export GALLIUM_DRIVER=softpipe
 fi
 exec /usr/lib/servo/bin/servoshell "$@"
