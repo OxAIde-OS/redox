@@ -1,5 +1,7 @@
 [package]
 description = "OpenGL and Vulkan CPU and GPU drivers, and also drivers for other Khronos Group standards"
+# libEGL links liborbital, libwayland-client/server (and libffi through them) and libgbm
+dependencies = ["liborbital", "libwayland", "libffi", "expat", "libdrm"]
 
 [source]
 git = "https://gitlab.redox-os.org/redox-os/mesa.git"

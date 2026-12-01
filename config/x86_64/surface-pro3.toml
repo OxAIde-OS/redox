@@ -39,6 +39,7 @@ cosmic-panel = {}
 cosmic-app-library = {}
 cosmic-bg = {}
 libwayland = {}
+liborbital = {}
 # Browser (prebuilt servoshell from the binary repo, on our Mesa)
 servo = {}
 xkeyboard-config = {}
@@ -477,25 +478,30 @@ fi
 
 unset DISPLAY
 export COSMIC_BACKEND=winit
-export HOME=/root
+# orblogin sets HOME/USER for the logged-in account (normally uid 1000, not root).
+: "${HOME:=/root}"
+export HOME
+UID_=$(id -u 2>/dev/null || echo 1000)
 export RUST_BACKTRACE=1
 export RUST_LOG=warn
 export XCURSOR_THEME=Pop
-export BROWSER=/usr/bin/servo
-export XDG_RUNTIME_DIR=/tmp/run/user/0
-export XDG_CONFIG_HOME=/root/.config
-export XDG_DATA_HOME=/root/.local/share
-export XDG_CACHE_HOME=/root/.cache
-export XDG_STATE_HOME=/root/.local/state
+export XDG_RUNTIME_DIR=/tmp/xdg-run-$UID_
+export XDG_CONFIG_HOME=$HOME/.config
+export XDG_DATA_HOME=$HOME/.local/share
+export XDG_CACHE_HOME=$HOME/.cache
+export XDG_STATE_HOME=$HOME/.local/state
 export XDG_CONFIG_DIRS=/etc/xdg
 export XDG_DATA_DIRS=/usr/local/share:/usr/share
 export COSMIC_DISABLE_XWAYLAND=1
 # GPU rendering for the comp (crocus on the render node): touch /etc/cosmic-gpu.enable
 if [ -e /etc/cosmic-gpu.enable ]; then export COSMIC_GPU=1; fi
-mkdir -p /tmp/run/user/0 "$XDG_CONFIG_HOME" "$XDG_DATA_HOME" "$XDG_CACHE_HOME" "$XDG_STATE_HOME"
+mkdir -p "$XDG_RUNTIME_DIR" "$XDG_CONFIG_HOME" "$XDG_DATA_HOME" "$XDG_CACHE_HOME" "$XDG_STATE_HOME"
+chmod 700 "$XDG_RUNTIME_DIR" 2>/dev/null
 glib-compile-schemas /usr/share/glib-2.0/schemas/ 2>/dev/null
+LOGD=$XDG_RUNTIME_DIR
+echo "sp3-session: user $(id -un) uid $UID_ HOME=$HOME PATH=$PATH" > $LOGD/sp3-session.log
 
-cosmic-comp wayland-session >/tmp/cosmic-comp.log 2>&1
+cosmic-comp wayland-session >$LOGD/cosmic-comp.log 2>&1
 # cosmic-comp ended or failed to start: classic desktop
 exec launcher
 '''
@@ -551,9 +557,10 @@ path = "/usr/bin/sp3-launcher"
 mode = 0o755
 data = '''
 #!/usr/bin/env bash
-mkdir /tmp/run/sp3-launcher.lock 2>/dev/null || exit 0
-trap 'rmdir /tmp/run/sp3-launcher.lock' EXIT
-cosmic-app-library run >>/tmp/cosmic-app-library.log 2>&1
+L=${XDG_RUNTIME_DIR:-/tmp}
+mkdir $L/sp3-launcher.lock 2>/dev/null || exit 0
+trap 'rmdir $L/sp3-launcher.lock' EXIT
+cosmic-app-library run >>$L/cosmic-app-library.log 2>&1
 '''
 
 # Started by cosmic-comp inside its Wayland session.
@@ -562,8 +569,10 @@ path = "/usr/bin/wayland-session"
 mode = 0o755
 data = '''
 #!/usr/bin/env bash
-cosmic-bg >/tmp/cosmic-bg.log 2>&1 &
-cosmic-panel >/tmp/cosmic-panel.log 2>&1 &
+L=${XDG_RUNTIME_DIR:-/tmp}
+echo "wayland-session started: WAYLAND_DISPLAY=$WAYLAND_DISPLAY" > $L/wayland-session.log
+cosmic-bg >$L/cosmic-bg.log 2>&1 &
+cosmic-panel >$L/cosmic-panel.log 2>&1 &
 # The library exits after launching an app; Super brings it back (sp3-launcher).
 sp3-launcher &
 wait
