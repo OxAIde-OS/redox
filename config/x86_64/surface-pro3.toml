@@ -607,7 +607,9 @@ data = '''
 # re-show it), so every call replaces the running instance: kill it by PID, start a fresh one.
 L=${XDG_RUNTIME_DIR:-/tmp}
 # Started from the bar (which runs before the comp): find the comp's Wayland socket.
-if [ -z "$WAYLAND_DISPLAY" ] && [ -e $L/wayland-1 ]; then export WAYLAND_DISPLAY=wayland-1; fi
+# (Orbital exports its own WAYLAND_DISPLAY=wayland-0 to its children: override it.)
+echo "sp3-launcher: inherited WAYLAND_DISPLAY='$WAYLAND_DISPLAY' XDG_RUNTIME_DIR='$XDG_RUNTIME_DIR'" >> $L/sp3-launcher.log
+if [ -e $L/wayland-1 ]; then export WAYLAND_DISPLAY=wayland-1; fi
 if [ -f $L/sp3-launcher.pid ]; then
     kill $(cat $L/sp3-launcher.pid) 2>/dev/null
     rm -f $L/sp3-launcher.pid
