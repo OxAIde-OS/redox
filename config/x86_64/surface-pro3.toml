@@ -529,6 +529,8 @@ echo "sp3-session: user $(id -un) uid $UID_ HOME=$HOME PATH=$PATH" > $LOGD/sp3-s
 # touch /etc/cosmic-bar.disable to run without it.
 BAR=
 if [ ! -e /etc/cosmic-bar.disable ]; then
+    # Apps started from the bar (Wayland ones such as cosmic-term/files) need the comp's socket name.
+    export WAYLAND_DISPLAY=wayland-1
     launcher >$LOGD/launcher-bar.log 2>&1 &
     BAR=1
 fi
@@ -604,6 +606,8 @@ data = '''
 # Show the COSMIC app library. It hides on focus loss instead of exiting (and there is no D-Bus to
 # re-show it), so every call replaces the running instance: kill it by PID, start a fresh one.
 L=${XDG_RUNTIME_DIR:-/tmp}
+# Started from the bar (which runs before the comp): find the comp's Wayland socket.
+if [ -z "$WAYLAND_DISPLAY" ] && [ -e $L/wayland-1 ]; then export WAYLAND_DISPLAY=wayland-1; fi
 if [ -f $L/sp3-launcher.pid ]; then
     kill $(cat $L/sp3-launcher.pid) 2>/dev/null
     rm -f $L/sp3-launcher.pid
