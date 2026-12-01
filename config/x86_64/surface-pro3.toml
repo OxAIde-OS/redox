@@ -5,7 +5,7 @@
 include = ["../desktop.toml"]
 
 [general]
-filesystem_size = 1024
+filesystem_size = 4096
 
 [packages]
 base = "local"
@@ -479,7 +479,14 @@ export RUST_LOG=warn
 export XCURSOR_THEME=Pop
 export BROWSER=/usr/bin/servo
 export XDG_RUNTIME_DIR=/tmp/run/user/0
-mkdir -p /tmp/run/user/0
+export XDG_CONFIG_HOME=/root/.config
+export XDG_DATA_HOME=/root/.local/share
+export XDG_CACHE_HOME=/root/.cache
+export XDG_STATE_HOME=/root/.local/state
+export XDG_CONFIG_DIRS=/etc/xdg
+export XDG_DATA_DIRS=/usr/local/share:/usr/share
+export COSMIC_DISABLE_XWAYLAND=1
+mkdir -p /tmp/run/user/0 "$XDG_CONFIG_HOME" "$XDG_DATA_HOME" "$XDG_CACHE_HOME" "$XDG_STATE_HOME"
 glib-compile-schemas /usr/share/glib-2.0/schemas/ 2>/dev/null
 
 cosmic-comp wayland-session >/tmp/cosmic-comp.log 2>&1
