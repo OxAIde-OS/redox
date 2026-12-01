@@ -8,6 +8,7 @@ dependencies = [
     "libffi",
     #TODO: requires evdev and some udev implementation: "libinput",
     "libwayland",
+    "liborbital",
     "libxkbcommon",
     "mesa",
     "pixman",
