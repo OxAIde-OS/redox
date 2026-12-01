@@ -685,9 +685,29 @@ extern "C" {
 static ALRM: AtomicU64 = AtomicU64::new(0);
 static USR1: AtomicU64 = AtomicU64::new(0);
 static CHLD: AtomicU64 = AtomicU64::new(0);
+// Signal delivery latency: the sender stamps SENT_NS (monotonic ns) before pthread_kill, the handler
+// accumulates now - stamp (first delivery after a stamp only).
+static SENT_NS: AtomicU64 = AtomicU64::new(0);
+static LAT_SUM_NS: AtomicU64 = AtomicU64::new(0);
+static LAT_MAX_NS: AtomicU64 = AtomicU64::new(0);
+static LAT_N: AtomicU64 = AtomicU64::new(0);
+
+fn now_ns() -> u64 {
+    let mut ts: libc::timespec = unsafe { std::mem::zeroed() };
+    unsafe { libc::clock_gettime(libc::CLOCK_MONOTONIC, &mut ts) };
+    ts.tv_sec as u64 * 1_000_000_000 + ts.tv_nsec as u64
+}
+
 static STOP: AtomicBool = AtomicBool::new(false);
 
 extern "C" fn handler(sig: libc::c_int) {
+    let sent = SENT_NS.swap(0, Ordering::Relaxed);
+    if sent != 0 {
+        let d = now_ns().saturating_sub(sent);
+        LAT_SUM_NS.fetch_add(d, Ordering::Relaxed);
+        LAT_N.fetch_add(1, Ordering::Relaxed);
+        LAT_MAX_NS.fetch_max(d, Ordering::Relaxed);
+    }
     match sig {
         libc::SIGALRM => ALRM.fetch_add(1, Ordering::Relaxed),
         libc::SIGUSR1 => USR1.fetch_add(1, Ordering::Relaxed),
@@ -780,6 +800,9 @@ fn main() {
             libc::pthread_sigmask(libc::SIG_BLOCK, &set, std::ptr::null_mut());
         }
         while !STOP.load(Ordering::Relaxed) {
+            if SENT_NS.load(Ordering::Relaxed) == 0 {
+                SENT_NS.store(now_ns(), Ordering::Relaxed);
+            }
             unsafe { libc::pthread_kill(main_thread as libc::pthread_t, libc::SIGALRM) };
             std::thread::sleep(Duration::from_micros(alarm_us as u64));
         }
@@ -806,6 +829,13 @@ fn main() {
     let _ = alarm_thread.join();
     let (bad, nbad) = unsafe { (sigregs_bad, sigregs_nbad) };
     let total = ALRM.load(Ordering::Relaxed) + USR1.load(Ordering::Relaxed) + CHLD.load(Ordering::Relaxed);
+    let n = LAT_N.load(Ordering::Relaxed).max(1);
+    println!(
+        "sigregs-test: delivery latency (SIGALRM stamped just before pthread_kill): {} samples, avg {:.2} ms, max {:.2} ms",
+        LAT_N.load(Ordering::Relaxed),
+        LAT_SUM_NS.load(Ordering::Relaxed) as f64 / n as f64 / 1e6,
+        LAT_MAX_NS.load(Ordering::Relaxed) as f64 / 1e6
+    );
     println!(
         "sigregs-test: {} rounds, {} signals (ALRM {} USR1 {} CHLD {}), mismatches {} (mask {:#x}: bits 0-14 gpr rax,rbx,rcx,rdx,rsi,rdi,rbp,r8-r15; 16-31 xmm0-15; 32 mxcsr; 40-55 ymm0-15 upper)",
         rounds, total, ALRM.load(Ordering::Relaxed), USR1.load(Ordering::Relaxed), CHLD.load(Ordering::Relaxed), nbad, bad
