@@ -4,6 +4,9 @@ branch = "surface-pro3"
 
 [build]
 template = "cargo"
+dependencies = [
+    "libxkbcommon",
+]
 
 [package]
 description = "Redox windowing and compositing system"

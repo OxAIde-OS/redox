@@ -8,6 +8,15 @@ branch = "surface-pro3"
 [build]
 template = "custom"
 script = """
+COOKBOOK_NOSTRIP=1
 cd "${COOKBOOK_SOURCE}"
 make install BUILD="${COOKBOOK_BUILD}" DESTDIR="${COOKBOOK_STAGE}"
 """
+
+[[optional-packages]]
+name = "dev"
+dependencies = []
+files = [
+    "usr/lib/boot/kernel.sym",
+    "usr/lib/boot/kernel.all",
+]
