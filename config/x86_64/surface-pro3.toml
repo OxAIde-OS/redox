@@ -37,6 +37,8 @@ cosmic-comp = {}
 cosmic-panel = {}
 cosmic-app-library = {}
 cosmic-bg = {}
+# Browser (prebuilt servoshell from the binary repo, on our Mesa)
+servo = {}
 xkeyboard-config = {}
 "pop-icon-theme.cursors" = {}
 libxcursor = {}
@@ -475,6 +477,7 @@ export HOME=/root
 export RUST_BACKTRACE=1
 export RUST_LOG=warn
 export XCURSOR_THEME=Pop
+export BROWSER=/usr/bin/servo
 export XDG_RUNTIME_DIR=/tmp/run/user/0
 mkdir -p /tmp/run/user/0
 glib-compile-schemas /usr/share/glib-2.0/schemas/ 2>/dev/null
@@ -483,6 +486,36 @@ cosmic-comp wayland-session >/tmp/cosmic-comp.log 2>&1
 # cosmic-comp ended or failed to start: classic desktop
 exec orblogin launcher
 '''
+
+# Servo: hardware GL (crocus) by default. The package's launcher forced
+# softpipe because of a font bug in egui/llvm; `touch /etc/servo-softpipe`
+# restores that. Desktop entry visible (the package sets NoDisplay=true).
+[[files]]
+path = "/usr/bin/servo"
+mode = 0o755
+postinstall = true
+data = '''
+#!/usr/bin/env bash
+if [ -e /etc/servo-softpipe ]; then
+    export GALLIUM_DRIVER=softpipe
+fi
+exec /usr/lib/servo/bin/servoshell "$@"
+'''
+
+[[files]]
+path = "/usr/share/applications/servo.desktop"
+postinstall = true
+data = """
+[Desktop Entry]
+Name=Servo
+Comment=Servo web browser
+Exec=servo
+Icon=/usr/lib/servo/resources/servo_64.png
+Terminal=false
+Type=Application
+StartupNotify=true
+Categories=Network;WebBrowser;
+"""
 
 # Started by cosmic-comp inside its Wayland session.
 [[files]]
