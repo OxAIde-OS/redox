@@ -615,8 +615,10 @@ L=${XDG_RUNTIME_DIR:-/tmp}
 echo "wayland-session started: WAYLAND_DISPLAY=$WAYLAND_DISPLAY" > $L/wayland-session.log
 cosmic-bg >$L/cosmic-bg.log 2>&1 &
 cosmic-panel >$L/cosmic-panel.log 2>&1 &
-# The library exits after launching an app; Super brings it back (sp3-launcher).
-sp3-launcher &
+# The COSMIC app library is a full-screen layer surface that recommits its whole buffer on every
+# pointer move (a full-screen readback each time): the Orbital bar is the launcher now. Ctrl+Alt+A /
+# Alt+Space still start it; touch /etc/cosmic-applib.enable to start it at login again.
+if [ -e /etc/cosmic-applib.enable ]; then sp3-launcher & fi
 wait
 '''
 
