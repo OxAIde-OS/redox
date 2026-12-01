@@ -502,8 +502,9 @@ export COSMIC_DISABLE_XWAYLAND=1
 if [ ! -e /etc/cosmic-gpu.disable ]; then export COSMIC_GPU=1; fi
 # Freeze bisect: render on the GPU but skip the readback: touch /etc/cosmic-gpu-noread.enable
 if [ -e /etc/cosmic-gpu-noread.enable ]; then export COSMIC_GPU_NOREAD=1; fi
-# Readback variant (freeze hunting): read pixels straight into memory, no PBO: touch /etc/cosmic-gpu-direct.enable
-if [ -e /etc/cosmic-gpu-direct.enable ]; then export COSMIC_GPU_DIRECT=1; fi
+# GPU readback straight into memory (default): the PBO readback froze the whole SP3 within ~1 min.
+# touch /etc/cosmic-gpu-pbo.enable only to reproduce that.
+if [ ! -e /etc/cosmic-gpu-pbo.enable ]; then export COSMIC_GPU_DIRECT=1; fi
 # Key/shortcut logging in the comp log: touch /etc/cosmic-keylog.enable
 if [ -e /etc/cosmic-keylog.enable ]; then export COSMIC_KEYLOG=1; fi
 mkdir -p "$XDG_RUNTIME_DIR" "$XDG_CONFIG_HOME" "$XDG_DATA_HOME" "$XDG_CACHE_HOME" "$XDG_STATE_HOME"
@@ -519,8 +520,17 @@ if ! grep -q 'Color' $BGD/all 2>/dev/null; then
 fi
 echo "sp3-session: user $(id -un) uid $UID_ HOME=$HOME PATH=$PATH" > $LOGD/sp3-session.log
 
+# The classic Orbital bar (start menu with every installed app, clock) stays in front of the
+# fullscreen comp window: the COSMIC panel has no applets yet, so this is the way to start apps.
+# touch /etc/cosmic-bar.disable to run without it.
+BAR=
+if [ ! -e /etc/cosmic-bar.disable ]; then
+    launcher >$LOGD/launcher-bar.log 2>&1 &
+    BAR=1
+fi
 cosmic-comp wayland-session >$LOGD/cosmic-comp.log 2>&1
-# cosmic-comp ended or failed to start: classic desktop
+# cosmic-comp ended or failed to start: keep the bar, else the classic desktop
+if [ -n "$BAR" ]; then wait; fi
 exec launcher
 '''
 
