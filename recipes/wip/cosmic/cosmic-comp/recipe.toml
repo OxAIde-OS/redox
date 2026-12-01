@@ -26,4 +26,10 @@ cp -v "${COOKBOOK_SOURCE}/data/keybindings.ron" \
       "${COOKBOOK_STAGE}/usr/share/cosmic/com.system76.CosmicSettings.Shortcuts/v1/defaults"
 cp -v "${COOKBOOK_SOURCE}/data/tiling-exceptions.ron" \
       "${COOKBOOK_STAGE}/usr/share/cosmic/com.system76.CosmicSettings.WindowRules/v1/tiling_exception_defaults"
+
+# Wallpaper: cosmic-bg falls back to this path (the cosmic-wallpapers package is not in the image), and
+# a missing file means nothing is ever drawn. A generated dark-blue gradient (1920x1080).
+mkdir -pv "${COOKBOOK_STAGE}/usr/share/backgrounds/cosmic"
+cp -v "${COOKBOOK_SOURCE}/data/sp3-wallpaper.png" \
+      "${COOKBOOK_STAGE}/usr/share/backgrounds/cosmic/system76-cosmic-dark.png"
 """
