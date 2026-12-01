@@ -1,0 +1,9 @@
+# qemu-virt-ssh plus /etc/netlat: enables the ICMP per-hop latency trace (netstack + network drivers).
+include = ["qemu-virt-ssh.toml"]
+
+[packages]
+netutils = {}
+
+[[files]]
+path = "/etc/netlat"
+data = "1\n"

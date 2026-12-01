@@ -1,0 +1,2 @@
+# rpi4 with the per-hop ICMP latency trace compiled in (see tools-local/build-lat-images.sh). Refs old-tracker#8
+include = ["rpi4.toml"]
