@@ -1,0 +1,8 @@
+[package]
+description = "Register preservation across async signals (x86_64 sigentry trampoline audit, old-tracker#10)"
+
+[source]
+path = "recipes/tests/sigregs-test/project"
+
+[build]
+template = "cargo"

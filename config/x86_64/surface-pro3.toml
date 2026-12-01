@@ -11,6 +11,7 @@ filesystem_size = 4096
 base = "local"
 condvar-stress = {}
 dlopen-test = {}
+sigregs-test = {}
 # orbital from recipes/gui/orbital/source (user/orbital, surface-pro3:
 # display handoff to a native driver such as i915d)
 orbital = "local"
