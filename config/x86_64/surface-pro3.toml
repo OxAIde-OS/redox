@@ -614,13 +614,7 @@ gtk-cursor-theme-name = "Pop"
 gtk-icon-theme-name = "Cosmic"
 """
 
-# Show the desktop (VT 3) once booted. Boot log: Win+F1; logins: Win+F2/F4/F5.
-[[files]]
-path = "/usr/lib/init.d/30_console_switch"
-data = """
-requires_weak 30_console.target 20_orbital
-inputd -A 3
-"""
+# (No 'inputd -A <vt>' here: Orbital activates its own VT itself; a fixed number activated a console VT instead.)
 
 
 # Diagnostic snapshot to the boot stick (tools/sp3/sp3-diag; keep in sync).
