@@ -495,6 +495,8 @@ export XDG_DATA_DIRS=/usr/local/share:/usr/share
 export COSMIC_DISABLE_XWAYLAND=1
 # GPU rendering for the comp (crocus on the render node): touch /etc/cosmic-gpu.enable
 if [ -e /etc/cosmic-gpu.enable ]; then export COSMIC_GPU=1; fi
+# Key/shortcut logging in the comp log: touch /etc/cosmic-keylog.enable
+if [ -e /etc/cosmic-keylog.enable ]; then export COSMIC_KEYLOG=1; fi
 mkdir -p "$XDG_RUNTIME_DIR" "$XDG_CONFIG_HOME" "$XDG_DATA_HOME" "$XDG_CACHE_HOME" "$XDG_STATE_HOME"
 chmod 700 "$XDG_RUNTIME_DIR" 2>/dev/null
 glib-compile-schemas /usr/share/glib-2.0/schemas/ 2>/dev/null
