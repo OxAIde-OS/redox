@@ -14,6 +14,8 @@ dlopen-test = {}
 # orbital from recipes/gui/orbital/source (user/orbital, surface-pro3:
 # display handoff to a native driver such as i915d)
 orbital = "local"
+# launcher bar kept in front of the comp window (user/orbutils, surface-pro3)
+orbutils = "source"
 # Patched: timespec::subtract borrow bug made timed waits ~2 s late
 relibc = "source"
 # Patched: use the first of duplicate HPET tables (SP3 firmware has two)
