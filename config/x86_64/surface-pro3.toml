@@ -601,10 +601,16 @@ path = "/usr/bin/sp3-launcher"
 mode = 0o755
 data = '''
 #!/usr/bin/env bash
+# Show the COSMIC app library. It hides on focus loss instead of exiting (and there is no D-Bus to
+# re-show it), so every call replaces the running instance: kill it by PID, start a fresh one.
 L=${XDG_RUNTIME_DIR:-/tmp}
-mkdir $L/sp3-launcher.lock 2>/dev/null || exit 0
-trap 'rmdir $L/sp3-launcher.lock' EXIT
-cosmic-app-library run >>$L/cosmic-app-library.log 2>&1
+if [ -f $L/sp3-launcher.pid ]; then
+    kill $(cat $L/sp3-launcher.pid) 2>/dev/null
+    rm -f $L/sp3-launcher.pid
+fi
+cosmic-app-library run >>$L/cosmic-app-library.log 2>&1 &
+echo $! > $L/sp3-launcher.pid
+wait
 '''
 
 # Started by cosmic-comp inside its Wayland session.
