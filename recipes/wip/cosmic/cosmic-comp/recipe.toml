@@ -16,4 +16,13 @@ dependencies = [
 script = """
 DYNAMIC_INIT
 cookbook_cargo --no-default-features --config 'profile.release.lto = "thin"'
+
+# Default config: without these cosmic-config fails with NoConfigDirectory
+# (Config::system looks in $XDG_DATA_DIRS/cosmic/<id>/v<version>).
+mkdir -pv "${COOKBOOK_STAGE}/usr/share/cosmic/com.system76.CosmicSettings.Shortcuts/v1" \
+          "${COOKBOOK_STAGE}/usr/share/cosmic/com.system76.CosmicSettings.WindowRules/v1"
+cp -v "${COOKBOOK_SOURCE}/data/keybindings.ron" \
+      "${COOKBOOK_STAGE}/usr/share/cosmic/com.system76.CosmicSettings.Shortcuts/v1/defaults"
+cp -v "${COOKBOOK_SOURCE}/data/tiling-exceptions.ron" \
+      "${COOKBOOK_STAGE}/usr/share/cosmic/com.system76.CosmicSettings.WindowRules/v1/tiling_exception_defaults"
 """

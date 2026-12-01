@@ -37,6 +37,7 @@ cosmic-comp = {}
 cosmic-panel = {}
 cosmic-app-library = {}
 cosmic-bg = {}
+libwayland = {}
 # Browser (prebuilt servoshell from the binary repo, on our Mesa)
 servo = {}
 xkeyboard-config = {}
@@ -526,6 +527,32 @@ StartupNotify=true
 Categories=Network;WebBrowser;
 """
 
+# System actions behind the default shortcuts (Super = launcher, Super+T = terminal ...).
+# Only what exists here; D-Bus/systemd based ones from the stock file are left out.
+[[files]]
+path = "/usr/share/cosmic/com.system76.CosmicSettings.Shortcuts/v1/system_actions"
+data = """
+{
+    AppLibrary: "sp3-launcher",
+    Launcher: "sp3-launcher",
+    HomeFolder: "cosmic-files",
+    Terminal: "cosmic-term",
+    WebBrowser: "servo",
+}
+"""
+
+# One app library at a time: Super (or Super+A) opens it, a second press
+# while it is open does nothing.
+[[files]]
+path = "/usr/bin/sp3-launcher"
+mode = 0o755
+data = '''
+#!/usr/bin/env bash
+mkdir /tmp/run/sp3-launcher.lock 2>/dev/null || exit 0
+trap 'rmdir /tmp/run/sp3-launcher.lock' EXIT
+cosmic-app-library run >>/tmp/cosmic-app-library.log 2>&1
+'''
+
 # Started by cosmic-comp inside its Wayland session.
 [[files]]
 path = "/usr/bin/wayland-session"
@@ -534,8 +561,8 @@ data = '''
 #!/usr/bin/env bash
 cosmic-bg >/tmp/cosmic-bg.log 2>&1 &
 cosmic-panel >/tmp/cosmic-panel.log 2>&1 &
-# `cosmic-app-library run` exits after launching an app: bring it back.
-( while :; do cosmic-app-library run >>/tmp/cosmic-app-library.log 2>&1; sleep 1; done ) &
+# The library exits after launching an app; Super brings it back (sp3-launcher).
+sp3-launcher &
 wait
 '''
 

@@ -14,6 +14,8 @@ dependencies = [
     "expat",
     "libdrm",
     "liborbital",
+    "libwayland",
+    "wayland-protocols",
     "llvm21",
     "zlib",
     # disabled, see https://gitlab.redox-os.org/redox-os/redox/-/work_items/1883
@@ -27,14 +29,21 @@ DYNAMIC_INIT
 # Report every compile error in one pass (porting crocus/iris)
 COOKBOOK_NINJA_FLAGS+=(-k 0)
 
+# wayland-scanner must run on the build machine; the target libwayland's
+# wayland-scanner.pc points into the sysroot, so link the container's scanner there.
+mkdir -p "${COOKBOOK_SYSROOT}/usr/bin"
+ln -sf /usr/bin/wayland-scanner "${COOKBOOK_SYSROOT}/usr/bin/wayland-scanner"
+
 #TODO: Should be CPPFLAGS but cookbook_meson isn't reading it
 export CFLAGS+=" -DHAVE_PTHREAD=1 -I${COOKBOOK_SYSROOT}/include/libdrm"
 export LLVM_CONFIG="${TARGET}-llvm-config"
 export LDFLAGS+=" -lorbital"
 
 if [ "${COOKBOOK_DYNAMIC}" = "1" ]; then
-    # TODO: Fix wayland-scanner and enable wayland platform
-    COOKBOOK_MESON_FLAGS+=(-Dshared-llvm=enabled -Degl=enabled -Dplatforms=redox -Dvulkan-drivers=swrast)
+    # redox stays first: it is the default platform. The wayland platform
+    # (swrast over wl_shm) lets wayland clients such as cosmic-panel create
+    # EGL contexts; wayland-scanner/protocols come from the build container.
+    COOKBOOK_MESON_FLAGS+=(-Dshared-llvm=enabled -Degl=enabled -Dplatforms=redox,wayland -Dvulkan-drivers=swrast)
 else
     # No vulkan, lavapipe or EGL which is strictly requires shared library support
     COOKBOOK_MESON_FLAGS+=(-Dshared-llvm=disabled -Dshared-glapi=disabled -Dgbm=disabled -Dplatforms=)
