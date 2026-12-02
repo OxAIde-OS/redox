@@ -1,0 +1,10 @@
+[package]
+name = "calloop-ping-test"
+version = "0.1.0"
+edition = "2021"
+
+[dependencies]
+calloop = "0.14"
+tokio = { version = "1", features = ["rt-multi-thread", "time", "sync", "macros"] }
+
+[workspace]

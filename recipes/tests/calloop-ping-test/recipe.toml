@@ -1,0 +1,8 @@
+[package]
+description = "calloop Ping wake-up from other threads / tokio on Redox (old-tracker#12)"
+
+[source]
+path = "recipes/tests/calloop-ping-test/project"
+
+[build]
+template = "cargo"
