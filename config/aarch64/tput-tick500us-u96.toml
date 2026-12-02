@@ -1,0 +1,2 @@
+# ultra96v2, kernel timer tick 500us (experiment: does the ping min follow the tick?). Refs old-tracker#8
+include = ["ultra96v2.toml"]

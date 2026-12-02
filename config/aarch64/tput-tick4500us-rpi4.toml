@@ -1,0 +1,2 @@
+# rpi4, kernel timer tick 4500us (experiment: does the ping min follow the tick?). Refs old-tracker#8
+include = ["rpi4.toml"]
