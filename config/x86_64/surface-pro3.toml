@@ -553,7 +553,11 @@ data = '''
 #!/usr/bin/env bash
 # softpipe is the only rasteriser that paints web content (llvmpipe shows a white page and a stuck UI,
 # even single-threaded). touch /etc/servo-gl to use Mesa's default driver instead.
-if [ ! -e /etc/servo-gl ]; then
+# touch /etc/servo-gpu to render on the Intel GPU (crocus via the i915d render node; needs the
+# Mesa build with surfaceless window surfaces, sp3-egl-window.patch; #5).
+if [ -e /etc/servo-gpu ]; then
+    export EGL_PLATFORM=surfaceless MESA_LOADER_DRIVER_OVERRIDE=crocus
+elif [ ! -e /etc/servo-gl ]; then
     export GALLIUM_DRIVER=softpipe
 fi
 exec /usr/lib/servo/bin/servoshell "$@"
