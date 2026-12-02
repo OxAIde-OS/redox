@@ -681,18 +681,45 @@ while IFS= read -r line; do [ "$line" = "BOOT_TRY=1" ] && try=1; done < /scheme/
 [ "$try" = 1 ] || exit 0
 B=/usr/lib/boot
 sleep 60
-# Promote only a system that is really usable: the TCP stack must accept a local connection to sshd
-# (kernel eevdf-clamp #18 booted with sockets broken and was promoted on uptime alone).
-# `touch /etc/promote-no-net-check` skips this.
-if [ ! -e /etc/promote-no-net-check ]; then
-    ok=0
+# Promote only a system that is really usable. A new kernel once booted with broken sockets (#18) and another
+# starved every service after the first CPU-hog phase, both passed an uptime-only check. So: (1) sshd must
+# answer with its banner on a local TCP connection, (2) the same after a short CPU-hog + scheme ping-pong burst
+# (netbench, if installed), also while the hogs run. `touch /etc/promote-no-net-check` skips all of it.
+sp3_banner() {
+    # a local connect to :22 that returns "SSH-..." within 5 s
+    local line=""
+    exec 3<>/scheme/tcp/127.0.0.1:22 2>/dev/null || return 1
+    read -t 5 -u 3 line
+    exec 3<&- 2>/dev/null
+    case "$line" in SSH-*) return 0 ;; *) return 1 ;; esac
+}
+sp3_banner_retry() {
+    local i
     for i in 1 2 3 4 5 6; do
-        if ( exec 3<>/scheme/tcp/127.0.0.1:22 ) 2>/dev/null; then ok=1; break; fi
+        if sp3_banner; then return 0; fi
         sleep 10
     done
-    if [ "$ok" != 1 ]; then
-        echo "sp3-boot-promote: TCP self-check to :22 failed, NOT promoting" >> /var/log/boot-promote.log 2>/dev/null
+    return 1
+}
+if [ ! -e /etc/promote-no-net-check ]; then
+    if ! sp3_banner_retry; then
+        echo "sp3-boot-promote: ssh banner check failed, NOT promoting" >> /var/log/boot-promote.log 2>/dev/null
         exit 0
+    fi
+    if [ -x /usr/bin/netbench ]; then
+        /usr/bin/netbench schemert -C 4 -n 150000 -b 64 -m free -H 4 >/var/log/boot-promote-burst.log 2>&1 &
+        burst=$!
+        sleep 4
+        if ! sp3_banner; then
+            echo "sp3-boot-promote: ssh banner check FAILED while the hog burst runs, NOT promoting" >> /var/log/boot-promote.log 2>/dev/null
+            exit 0
+        fi
+        wait $burst
+        sleep 5
+        if ! sp3_banner_retry; then
+            echo "sp3-boot-promote: ssh banner check failed after the hog burst (starvation), NOT promoting" >> /var/log/boot-promote.log 2>/dev/null
+            exit 0
+        fi
     fi
 fi
 # renames only (no 29 MB copy on the SD): stable -> .prev, .try -> stable

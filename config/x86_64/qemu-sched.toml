@@ -1,0 +1,36 @@
+# x86_64 QEMU image for scheduler/starvation tests (old-tracker#18): boots to a root shell, runs
+# /usr/bin/sched-test from an init service: a once-a-second heartbeat while netbench hogs the CPUs.
+include = ["../minimal.toml"]
+
+[general]
+filesystem_size = 256
+
+[[files]]
+path = "/usr/bin/sched-test"
+mode = 0o755
+data = """
+#!/usr/bin/env bash
+echo "SCHED-TEST start $(date)"
+( i=0; while true; do i=$((i+1)); echo "HB $i"; sleep 1; done ) &
+sleep 5
+echo "SCHED-TEST run1"
+netbench schemert -C 4 -n 250000 -b 64 -m free -H 4
+echo "SCHED-TEST run1 done"
+sleep 20
+echo "SCHED-TEST run2"
+netbench schemert -C 4 -n 250000 -b 64 -m free -H 4
+echo "SCHED-TEST run2 done"
+sleep 20
+echo "SCHED-TEST end"
+"""
+
+[[files]]
+path = "/usr/lib/init.d/97_sched_test.service"
+data = """
+[unit]
+description = "scheduler starvation test"
+
+[service]
+cmd = "/usr/bin/sched-test"
+type = "oneshot_async"
+"""
