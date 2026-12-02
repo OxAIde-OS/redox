@@ -5,23 +5,30 @@ include = ["../minimal.toml"]
 [general]
 filesystem_size = 256
 
+[packages]
+bash = {}
+base = "local"
+relibc = "source"
+kernel = "source"
+bootloader = "source"
+redoxfs = "source"
+
 [[files]]
 path = "/usr/bin/sched-test"
 mode = 0o755
 data = """
 #!/usr/bin/env bash
-echo "SCHED-TEST start $(date)"
-( i=0; while true; do i=$((i+1)); echo "HB $i"; sleep 1; done ) &
+log() { echo "$@" > /scheme/debug/no-preserve; }
+log "SCHED-TEST start"
+( i=0; while true; do i=$((i+1)); log "HB $i"; sleep 1; done ) &
 sleep 5
-echo "SCHED-TEST run1"
-netbench schemert -C 4 -n 250000 -b 64 -m free -H 4
-echo "SCHED-TEST run1 done"
-sleep 20
-echo "SCHED-TEST run2"
-netbench schemert -C 4 -n 250000 -b 64 -m free -H 4
-echo "SCHED-TEST run2 done"
-sleep 20
-echo "SCHED-TEST end"
+for r in 1 2 3; do
+    log "SCHED-TEST run$r"
+    netbench schemert -C 4 -n 250000 -b 64 -m free -H 4 > /tmp/nb$r.txt 2>&1
+    log "SCHED-TEST run$r done: $(tail -n 3 /tmp/nb$r.txt)"
+    sleep 15
+done
+log "SCHED-TEST end"
 """
 
 [[files]]
