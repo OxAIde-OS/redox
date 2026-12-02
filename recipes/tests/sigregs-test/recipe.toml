@@ -1,0 +1,8 @@
+[package]
+description = "Register preservation across async signals + delivery latency (aarch64 port of the x86_64 test, old-tracker#7, #11)"
+
+[source]
+path = "recipes/tests/sigregs-test/project"
+
+[build]
+template = "cargo"

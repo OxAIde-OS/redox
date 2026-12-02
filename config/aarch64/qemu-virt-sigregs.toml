@@ -1,0 +1,5 @@
+# qemu-virt-ssh plus the aarch64 sigregs-test (old-tracker#7, #11)
+include = ["qemu-virt-ssh.toml"]
+
+[packages]
+sigregs-test = {}
