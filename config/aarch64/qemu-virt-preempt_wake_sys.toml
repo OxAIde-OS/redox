@@ -1,0 +1,2 @@
+# rtbench with kernel feature preempt_wake_sys
+include = ["qemu-virt-rtbench.toml"]

@@ -1,0 +1,2 @@
+# qemu-virt-rtbench with the default kernel (control for the preempt_wake tests)
+include = ["qemu-virt-rtbench.toml"]
