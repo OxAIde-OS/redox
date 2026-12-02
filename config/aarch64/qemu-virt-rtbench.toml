@@ -1,0 +1,12 @@
+# qemu-virt-ssh with a root login key (netbench schemert hosts a scheme and needs root). Refs old-tracker#8
+include = ["qemu-virt-ssh.toml"]
+
+[[files]]
+path = "/home/root/.ssh/authorized_keys"
+data = """
+ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAII8f4jy4Hydb82aU7oVQ73A5aCZ0FO5P6J65VjXe7r5e user@bazzite
+"""
+mode = 0o600
+postinstall = true
+uid = 0
+gid = 0
