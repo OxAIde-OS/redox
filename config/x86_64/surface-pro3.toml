@@ -670,7 +670,10 @@ path = "/usr/bin/sp3-boot-promote"
 mode = 0o755
 data = '''
 #!/usr/bin/env bash
-grep -q '^BOOT_TRY=1' /scheme/sys/env 2>/dev/null || exit 0
+# Redox grep rejects '^...' patterns (exit 2), so match in bash
+try=0
+while IFS= read -r line; do [ "$line" = "BOOT_TRY=1" ] && try=1; done < /scheme/sys/env
+[ "$try" = 1 ] || exit 0
 B=/usr/lib/boot
 sleep 60
 # renames only (no 29 MB copy on the SD): stable -> .prev, .try -> stable
