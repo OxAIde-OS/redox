@@ -16,6 +16,17 @@ fn log(start: Instant, msg: &str) {
 
 fn main() {
     let secs: u64 = std::env::args().nth(1).and_then(|s| s.parse().ok()).unwrap_or(12);
+    // `none`: block with NO timeout like winit's ControlFlow::Wait (a missed wake-up then hangs the
+    // test; a watchdog thread prints and exits after `secs`+8 s).
+    let blocking = std::env::args().nth(2).as_deref() == Some("none");
+    if blocking {
+        let start = Instant::now();
+        std::thread::spawn(move || {
+            std::thread::sleep(Duration::from_secs(secs + 8));
+            log(start, "WATCHDOG: dispatch(None) never returned => the ping did not wake a loop blocked without timeout");
+            std::process::exit(2);
+        });
+    }
     let start = Instant::now();
     let mut event_loop: calloop::EventLoop<'static, (u32, u32)> = calloop::EventLoop::try_new().unwrap();
     let (ping_a, source_a) = calloop::ping::make_ping().unwrap();
@@ -57,7 +68,7 @@ fn main() {
     while start.elapsed() < Duration::from_secs(secs) {
         // Safety net so the test ends: a 4 s timeout shows 'timeout wake' if no ping woke us.
         let woke_at = Instant::now();
-        event_loop.dispatch(Some(Duration::from_secs(4)), &mut data).unwrap();
+        event_loop.dispatch(if blocking { None } else { Some(Duration::from_secs(4)) }, &mut data).unwrap();
         let timed_out = data == last;
         log(
             start,
