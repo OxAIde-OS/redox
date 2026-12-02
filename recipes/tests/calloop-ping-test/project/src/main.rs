@@ -14,7 +14,118 @@ fn log(start: Instant, msg: &str) {
     }
 }
 
+/// Burst mode (`burst`): mimic the applet's startup: several threads ping at random intervals for
+/// 3 s (some pings land while the loop is mid-dispatch), a unix socket fd is registered like the
+/// wayland connection and receives traffic, then single pings every 8 s while the loop blocks in
+/// dispatch(None). A missed wake shows as a WATCHDOG line.
+fn burst_main() {
+    use calloop::generic::Generic;
+    use calloop::{Interest, Mode, PostAction};
+    use std::io::Read;
+    use std::os::unix::net::UnixStream;
+    let start = Instant::now();
+    let mut event_loop: calloop::EventLoop<'static, (u32, u32)> = calloop::EventLoop::try_new().unwrap();
+    let handle = event_loop.handle();
+    let (ping, source) = calloop::ping::make_ping().unwrap();
+    handle.insert_source(source, |_, _, d| { d.0 += 1; }).unwrap();
+    let (mut rd, mut wr) = UnixStream::pair().unwrap();
+    rd.set_nonblocking(true).unwrap();
+    handle
+        .insert_source(Generic::new(rd, Interest::READ, Mode::Level), |_, sock, d| {
+            let mut b = [0u8; 256];
+            // like WaylandSource: read what is there
+            loop {
+                match unsafe { sock.get_mut() }.read(&mut b) {
+                    Ok(0) => return Ok(PostAction::Remove),
+                    Ok(_) => d.1 += 1,
+                    Err(_) => break,
+                }
+            }
+            Ok(PostAction::Continue)
+        })
+        .unwrap();
+    for t in 0..3u64 {
+        let ping = ping.clone();
+        std::thread::spawn(move || {
+            let mut x = 0x9e3779b97f4a7c15u64 ^ t;
+            let begin = Instant::now();
+            while begin.elapsed() < Duration::from_secs(3) {
+                x ^= x << 13; x ^= x >> 7; x ^= x << 17;
+                std::thread::sleep(Duration::from_millis(x % 7));
+                ping.ping();
+            }
+        });
+    }
+    std::thread::spawn(move || {
+        let begin = Instant::now();
+        while begin.elapsed() < Duration::from_secs(3) {
+            std::thread::sleep(Duration::from_millis(3));
+            let _ = wr.write_all(b"x");
+        }
+        loop { std::thread::sleep(Duration::from_secs(3600)); }
+    });
+    let idle_ping = ping.clone();
+    let sent = Arc::new(AtomicU32::new(0));
+    let sent2 = sent.clone();
+    std::thread::spawn(move || {
+        std::thread::sleep(Duration::from_secs(5));
+        loop {
+            std::thread::sleep(Duration::from_secs(8));
+            sent2.fetch_add(1, Ordering::Relaxed);
+            log(Instant::now(), "idle ping sent");
+            idle_ping.ping();
+        }
+    });
+    let last_idle = Arc::new(AtomicU32::new(0));
+    {
+        let (sent, last) = (sent.clone(), last_idle.clone());
+        std::thread::spawn(move || loop {
+            std::thread::sleep(Duration::from_secs(1));
+            let _ = (&sent, &last);
+        });
+    }
+    let mut data = (0u32, 0u32);
+    let mut idle_wakes_seen = 0u32;
+    log(start, "burst test: loop running dispatch(None); idle pings start after 5 s");
+    let mut last_report = (0u32, 0u32);
+    let wd = Arc::new(AtomicU32::new(0));
+    {
+        let (wd, sent) = (wd.clone(), sent.clone());
+        std::thread::spawn(move || loop {
+            std::thread::sleep(Duration::from_secs(2));
+            // an idle ping that was sent but never answered by the loop for > 6 s
+            if sent.load(Ordering::Relaxed) > wd.load(Ordering::Relaxed) {
+                std::thread::sleep(Duration::from_secs(4));
+                if sent.load(Ordering::Relaxed) > wd.load(Ordering::Relaxed) {
+                    log(Instant::now(), "WATCHDOG: an idle ping was not seen by dispatch(None) within 6 s (lost wake-up)");
+                    std::process::exit(2);
+                }
+            }
+        });
+    }
+    let end = std::env::args().nth(1).and_then(|s| s.parse().ok()).unwrap_or(40u64);
+    while start.elapsed() < Duration::from_secs(end) {
+        event_loop.dispatch(None, &mut data).unwrap();
+        if data != last_report {
+            if start.elapsed() > Duration::from_secs(5) && data.0 != last_report.0 {
+                idle_wakes_seen += 1;
+                wd.store(idle_wakes_seen.min(sent.load(Ordering::Relaxed)), Ordering::Relaxed);
+                log(start, &format!("woken by ping (pings seen {}, socket reads {})", data.0, data.1));
+            }
+            last_report = data;
+        }
+    }
+    log(start, "burst test done: no lost wake-up");
+}
+
 fn main() {
+    if std::env::args().nth(2).as_deref() == Some("burst") {
+        return burst_main();
+    }
+    real_main()
+}
+
+fn real_main() {
     let secs: u64 = std::env::args().nth(1).and_then(|s| s.parse().ok()).unwrap_or(12);
     // `none`: block with NO timeout like winit's ControlFlow::Wait (a missed wake-up then hangs the
     // test; a watchdog thread prints and exits after `secs`+8 s).
