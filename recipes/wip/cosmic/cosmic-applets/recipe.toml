@@ -27,7 +27,7 @@ Name=Launcher
 Comment=Show the application launcher
 Type=Application
 Exec=sp3-launcher
-Icon=com.system76.CosmicLauncher
+Icon=start-here-symbolic
 Terminal=false
 Categories=COSMIC;
 EOF
