@@ -253,3 +253,19 @@ index 8141a1101..a5565be13 100644
        err = "DRI2: failed to add configs";
        goto cleanup;
     }
+diff --git a/src/egl/main/eglapi.c b/src/egl/main/eglapi.c
+index e2f2e3de8..cf2f9d62a 100644
+--- a/src/egl/main/eglapi.c
++++ b/src/egl/main/eglapi.c
+@@ -1047,7 +1047,10 @@ _eglCreateWindowSurfaceCommon(_EGLDisplay *disp, EGLConfig config,
+    if (native_window == NULL)
+       RETURN_EGL_ERROR(disp, EGL_BAD_NATIVE_WINDOW, EGL_NO_SURFACE);
+ 
+-   if (disp && (disp->Platform == _EGL_PLATFORM_SURFACELESS ||
++   if (disp && (
++#ifndef __redox__ /* SP3: the Redox surfaceless platform has Orbital window surfaces */
++                disp->Platform == _EGL_PLATFORM_SURFACELESS ||
++#endif
+                 disp->Platform == _EGL_PLATFORM_DEVICE)) {
+       /* From the EGL_MESA_platform_surfaceless spec (v1):
+        *
