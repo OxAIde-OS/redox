@@ -1,0 +1,2 @@
+# ultra96v2 with batch + LAN7500 BULK_IN_DELAY 0x100 (default 0x2000 = 137 us). Refs old-tracker#8
+include = ["ultra96v2.toml"]
