@@ -186,7 +186,55 @@ fn sockflag_main() {
     println!("sockflag: all probes returned (no blocking recv)");
 }
 
+/// `stale`: is a persistent epoll's readiness event stale after ANOTHER reader drained the socket,
+/// and does a FRESH epoll (open, add, wait(0)) report the true state? (#12: libwayland multi-reader
+/// deadlock needs an exact readiness check before read_events.)
+fn stale_main() {
+    use std::io::Read;
+    use std::os::fd::AsRawFd;
+    use std::os::unix::net::UnixStream;
+    fn epoll_ready(epfd: i32, timeout_ms: i32) -> usize {
+        let mut ev: [libc::epoll_event; 4] = unsafe { std::mem::zeroed() };
+        let n = unsafe { libc::epoll_wait(epfd, ev.as_mut_ptr(), 4, timeout_ms) };
+        if n < 0 { 0 } else { n as usize }
+    }
+    fn new_epoll(fd: i32) -> i32 {
+        let ep = unsafe { libc::epoll_create1(0) };
+        let mut ev: libc::epoll_event = unsafe { std::mem::zeroed() };
+        ev.events = libc::EPOLLIN as u32;
+        ev.u64 = 7;
+        unsafe { libc::epoll_ctl(ep, libc::EPOLL_CTL_ADD, fd, &mut ev) };
+        ep
+    }
+    fn fresh_readable(fd: i32) -> bool {
+        let ep = new_epoll(fd);
+        let n = epoll_ready(ep, 0);
+        unsafe { libc::close(ep) };
+        n > 0
+    }
+    let (mut a, mut b) = UnixStream::pair().unwrap();
+    a.set_nonblocking(true).unwrap();
+    let fd = a.as_raw_fd();
+    let persistent = new_epoll(fd);
+    println!("1. empty socket: persistent wait(0) = {} events (want 0), fresh readable = {} (want false)", epoll_ready(persistent, 0), fresh_readable(fd));
+    b.write_all(b"hello").unwrap();
+    std::thread::sleep(Duration::from_millis(100));
+    println!("2. after write: fresh readable = {} (want true)", fresh_readable(fd));
+    // another reader drains the data WITHOUT the persistent epoll having consumed its event
+    let mut buf = [0u8; 16];
+    let n = a.read(&mut buf).unwrap();
+    println!("3. other reader drained {n} bytes");
+    println!("4. socket now empty: fresh readable = {} (want false)", fresh_readable(fd));
+    let t = Instant::now();
+    let n = epoll_ready(persistent, 1000);
+    println!("5. persistent epoll_wait(1000) = {n} event(s) after {:?}: {}", t.elapsed(), if n > 0 { "STALE readiness event (spurious wake) -- theory confirmed" } else { "no stale event (theory not confirmed)" });
+    println!("6. fresh readable after the stale wake = {} (want false: this is the check the fix uses)", fresh_readable(fd));
+}
+
 fn main() {
+    if std::env::args().nth(2).as_deref() == Some("stale") {
+        return stale_main();
+    }
     if std::env::args().nth(2).as_deref() == Some("sockflag") {
         return sockflag_main();
     }
