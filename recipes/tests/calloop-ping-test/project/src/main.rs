@@ -227,7 +227,26 @@ fn stale_main() {
     println!("4. socket now empty: fresh readable = {} (want false)", fresh_readable(fd));
     let t = Instant::now();
     let n = epoll_ready(persistent, 1000);
-    println!("5. persistent epoll_wait(1000) = {n} event(s) after {:?}: {}", t.elapsed(), if n > 0 { "STALE readiness event (spurious wake) -- theory confirmed" } else { "no stale event (theory not confirmed)" });
+    println!("5. persistent epoll_wait(1000) = {n} event(s) after {:?}: {}", t.elapsed(), if n > 0 { "STALE readiness event (spurious wake) -- theory confirmed" } else { "no stale event delivered (relibc validation active, #17 fixed)" });
+    // poll() variant
+    {
+        let mut b2 = [0u8; 1];
+        let _ = (&mut b2, &fd);
+        let (mut c, mut d) = UnixStream::pair().unwrap();
+        c.set_nonblocking(true).unwrap();
+        let cfd = c.as_raw_fd();
+        let mut pfd = libc::pollfd { fd: cfd, events: libc::POLLIN, revents: 0 };
+        // register interest on poll()'s cached queue, then make it stale
+        unsafe { libc::poll(&mut pfd, 1, 0) };
+        d.write_all(b"x").unwrap();
+        std::thread::sleep(Duration::from_millis(50));
+        let mut x = [0u8; 4];
+        let _ = c.read(&mut x);
+        let t = Instant::now();
+        pfd.revents = 0;
+        let n = unsafe { libc::poll(&mut pfd, 1, 1000) };
+        println!("5b. poll(1000) after the data was drained by another reader = {n} after {:?}: {}", t.elapsed(), if n > 0 { "STALE poll readiness" } else { "no stale poll event" });
+    }
     println!("6. fresh readable after the stale wake = {} (want false: this is the check the fix uses)", fresh_readable(fd));
 }
 
