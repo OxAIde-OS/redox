@@ -1,0 +1,2 @@
+# rpi4 with the current tree and the default 64 KiB TCP buffers (isolates the logd change). Refs old-tracker#8
+include = ["rpi4.toml"]
