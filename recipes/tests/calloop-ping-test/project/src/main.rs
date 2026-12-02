@@ -118,7 +118,78 @@ fn burst_main() {
     log(start, "burst test done: no lost wake-up");
 }
 
+/// `sockflag`: does recv/recvmsg with MSG_DONTWAIT on an EMPTY unix stream socket return EAGAIN
+/// promptly (as wayland-backend/libwayland rely on), or block? Cases: socketpair, bound+accepted
+/// pair, a connection to the real compositor socket. Each runs in a thread with a 4 s watchdog.
+fn sockflag_main() {
+    use std::os::fd::AsRawFd;
+    use std::os::unix::net::{UnixListener, UnixStream};
+    fn probe(name: &str, fd: i32) {
+        let start = Instant::now();
+        let name = name.to_string();
+        let done = Arc::new(AtomicU32::new(0));
+        let d2 = done.clone();
+        let n2 = name.clone();
+        std::thread::spawn(move || {
+            std::thread::sleep(Duration::from_secs(4));
+            if d2.load(Ordering::SeqCst) == 0 {
+                println!("[{n2}] BLOCKED: recv(MSG_DONTWAIT) on an empty socket did not return in 4 s");
+                std::process::exit(2);
+            }
+        });
+        let mut buf = [0u8; 64];
+        // plain recv
+        let r = unsafe { libc::recv(fd, buf.as_mut_ptr().cast(), buf.len(), libc::MSG_DONTWAIT) };
+        let e = std::io::Error::last_os_error();
+        println!("[{name}] recv(MSG_DONTWAIT) -> {r} ({}) after {:?}", if r < 0 { e.to_string() } else { "data/eof".into() }, start.elapsed());
+        // recvmsg with cmsg space like libwayland/wayland-backend
+        let mut iov = libc::iovec { iov_base: buf.as_mut_ptr().cast(), iov_len: buf.len() };
+        let mut cmsg = [0u8; 128];
+        let mut msg: libc::msghdr = unsafe { std::mem::zeroed() };
+        msg.msg_iov = &mut iov;
+        msg.msg_iovlen = 1;
+        msg.msg_control = cmsg.as_mut_ptr().cast();
+        msg.msg_controllen = cmsg.len() as _;
+        let r = unsafe { libc::recvmsg(fd, &mut msg, libc::MSG_DONTWAIT) };
+        let e = std::io::Error::last_os_error();
+        println!("[{name}] recvmsg(MSG_DONTWAIT) -> {r} ({}) after {:?}", if r < 0 { e.to_string() } else { "data/eof".into() }, start.elapsed());
+        // rustix, what wayland-backend's rs backend uses
+        let bfd = unsafe { rustix::fd::BorrowedFd::borrow_raw(fd) };
+        let mut rbuf = [std::mem::MaybeUninit::<u8>::uninit(); 64];
+        let r = rustix::net::recv(bfd, &mut rbuf[..], rustix::net::RecvFlags::DONTWAIT);
+        println!("[{name}] rustix recv(DONTWAIT) -> {:?} after {:?}", r.map(|x| x.0), start.elapsed());
+        done.store(1, Ordering::SeqCst);
+    }
+    let (a, _b) = UnixStream::pair().unwrap();
+    probe("socketpair", a.as_raw_fd());
+    let path = format!("/tmp/sockflag-{}.sock", std::process::id());
+    let _ = std::fs::remove_file(&path);
+    let l = UnixListener::bind(&path).unwrap();
+    let t = std::thread::spawn(move || l.accept().unwrap().0);
+    let c = UnixStream::connect(&path).unwrap();
+    let s = t.join().unwrap();
+    probe("bound client end", c.as_raw_fd());
+    probe("bound accepted end", s.as_raw_fd());
+    let _ = std::fs::remove_file(&path);
+    // the real compositor socket (cosmic-comp), if one is given / found
+    let real = std::env::args().nth(3).or_else(|| {
+        let dir = std::env::var("XDG_RUNTIME_DIR").ok()?;
+        let d = std::env::var("WAYLAND_DISPLAY").unwrap_or_else(|_| "wayland-1".into());
+        Some(format!("{dir}/{d}"))
+    });
+    if let Some(p) = real {
+        match UnixStream::connect(&p) {
+            Ok(w) => probe(&format!("wayland socket {p}"), w.as_raw_fd()),
+            Err(e) => println!("cannot connect to {p}: {e}"),
+        }
+    }
+    println!("sockflag: all probes returned (no blocking recv)");
+}
+
 fn main() {
+    if std::env::args().nth(2).as_deref() == Some("sockflag") {
+        return sockflag_main();
+    }
     if std::env::args().nth(2).as_deref() == Some("burst") {
         return burst_main();
     }
