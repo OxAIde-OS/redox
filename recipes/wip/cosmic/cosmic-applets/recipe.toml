@@ -1,5 +1,5 @@
 # COSMIC applets for the SP3 panel/dock (old-tracker#12). Fork of pop-os/cosmic-applets @ 6e74e90, built on
-# jackpot51's libcosmic redox-wayland; phase 1: only the panel buttons (cosmic-panel-button), no D-Bus.
+# jackpot51's libcosmic redox-wayland; phase 1: panel buttons (cosmic-panel-button), phase 2: clock (cosmic-applet-time without timedate/logind D-Bus).
 [source]
 git = "https://github.com/OxAIde-OS/cosmic-applets.git"
 branch = "surface-pro3"
@@ -15,11 +15,14 @@ script = """
 DYNAMIC_INIT
 export GETTEXT_DIR="${COOKBOOK_SYSROOT}/usr"
 COOKBOOK_CARGO_PATH="cosmic-panel-button" cookbook_cargo
+COOKBOOK_CARGO_PATH="cosmic-applet-time" cookbook_cargo
 
 # The panel starts an applet from its desktop entry by id (Exec=cosmic-panel-button <target desktop id>).
 mkdir -pv "${COOKBOOK_STAGE}/usr/share/applications" "${COOKBOOK_STAGE}/usr/share/icons/hicolor/scalable/apps"
 cp -v "${COOKBOOK_SOURCE}/cosmic-panel-launcher-button/data/com.system76.CosmicPanelLauncherButton.desktop" \
       "${COOKBOOK_STAGE}/usr/share/applications/"
+cp -v "${COOKBOOK_SOURCE}/cosmic-applet-time/data/com.system76.CosmicAppletTime.desktop" "${COOKBOOK_STAGE}/usr/share/applications/"
+cp -rv "${COOKBOOK_SOURCE}/cosmic-applet-time/data/icons/." "${COOKBOOK_STAGE}/usr/share/icons/" || true
 cp -rv "${COOKBOOK_SOURCE}/cosmic-panel-launcher-button/data/icons/." "${COOKBOOK_STAGE}/usr/share/icons/" || true
 cat > "${COOKBOOK_STAGE}/usr/share/applications/com.system76.CosmicLauncher.desktop" <<'EOF'
 [Desktop Entry]
