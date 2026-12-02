@@ -1,0 +1,48 @@
+--- a/src/wayland-client.c	2026-12-02 01:01:37.851162198 -0600
++++ b/src/wayland-client.c	2026-12-02 01:01:37.859939117 -0600
+@@ -32,6 +32,9 @@
+ #include <stdio.h>
+ #include <stdbool.h>
+ #include <errno.h>
++#include <stdio.h>
++#include <unistd.h>
++#define SP3LW(...) do { char sp3b[200]; int sp3n = snprintf(sp3b, sizeof sp3b, __VA_ARGS__); if (sp3n > 0) { (void)!write(2, sp3b, sp3n); } } while (0)
+ #include <string.h>
+ #include <unistd.h>
+ #include <sys/socket.h>
+@@ -1719,9 +1722,11 @@
+ 	int total, rem, size;
+ 	uint32_t serial;
+ 
++	SP3LW("SP3 libwayland: read_events: reader_count %d -> %d (display %p, thread %lu)\n", display->reader_count, display->reader_count - 1, (void *)display, (unsigned long)pthread_self());
+ 	display->reader_count--;
+ 	if (display->reader_count == 0) {
+ 		total = wl_connection_read(display->connection);
++		SP3LW("SP3 libwayland: wl_connection_read -> %d (errno %d)\n", total, total < 0 ? errno : 0);
+ 		if (total == -1) {
+ 			if (errno == EAGAIN) {
+ 				/* we must wake up threads whenever
+@@ -1754,6 +1759,7 @@
+ 
+ 		display_wakeup_threads(display);
+ 	} else {
++		SP3LW("SP3 libwayland: read_events: reader_count still %d => waiting for another reader (thread %lu)\n", display->reader_count, (unsigned long)pthread_self());
+ 		serial = display->read_serial;
+ 		while (display->read_serial == serial)
+ 			pthread_cond_wait(&display->reader_cond,
+@@ -1772,6 +1778,7 @@
+ cancel_read(struct wl_display *display)
+ {
+ 	display->reader_count--;
++	SP3LW("SP3 libwayland: cancel_read, reader_count %d (thread %lu)\n", display->reader_count, (unsigned long)pthread_self());
+ 	if (display->reader_count == 0)
+ 		display_wakeup_threads(display);
+ }
+@@ -1932,6 +1939,7 @@
+ 	} else {
+ 		display->reader_count++;
+ 		ret = 0;
++		SP3LW("SP3 libwayland: prepare_read ok, reader_count %d (queue %p, thread %lu)\n", display->reader_count, (void *)queue, (unsigned long)pthread_self());
+ 	}
+ 
+ 	pthread_mutex_unlock(&display->mutex);
