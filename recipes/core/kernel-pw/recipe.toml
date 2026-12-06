@@ -1,0 +1,13 @@
+[package]
+description = "The Redox microkernel with preempt_wake (switch on wake-up); used by the rpi4 config"
+
+[source]
+path = "recipes/core/kernel/source"
+
+[build]
+template = "custom"
+script = """
+COOKBOOK_NOSTRIP=1
+cd "${COOKBOOK_SOURCE}"
+make install BUILD="${COOKBOOK_BUILD}" DESTDIR="${COOKBOOK_STAGE}" KERNEL_CARGO_FEATURES=preempt_wake
+"""

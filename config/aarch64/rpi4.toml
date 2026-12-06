@@ -21,7 +21,10 @@ efi_partition_size = 64
 
 [packages]
 base = "local"
-kernel = "source"
+# Switch-on-wakeup (preempt_wake) kernel: +80% push throughput on the Pi (#8).
+# The u96 and qemu-virt keep the default kernel (it hurts u96 fetch).
+kernel = "ignore"
+kernel-pw = "source"
 bootloader = "source"
 relibc = "source"
 # Root's shell: bash, not the prebuilt ion (see ultra96v2.toml).
