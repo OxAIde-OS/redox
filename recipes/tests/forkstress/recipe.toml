@@ -1,0 +1,56 @@
+[build]
+template = "custom"
+script = '''
+cat > forkstress.c <<'CEOF'
+// fork stress (old-tracker#20): worker threads hammer malloc/free while the main thread forks;
+// the child mallocs before _exit. A child that never exits = heap lock inherited locked.
+#include <pthread.h>
+#include <stdio.h>
+#include <stdlib.h>
+#include <string.h>
+#include <sys/wait.h>
+#include <time.h>
+#include <unistd.h>
+
+static volatile int stop;
+static void *worker(void *a) {
+    void *p[64]; unsigned s = (unsigned)(size_t)a;
+    memset(p, 0, sizeof p);
+    while (!stop) {
+        s = s * 1103515245u + 12345u;
+        int i = (s >> 8) % 64;
+        free(p[i]);
+        p[i] = malloc(16 + (s >> 16) % 4096);
+        if (p[i]) memset(p[i], 1, 16);
+    }
+    return 0;
+}
+int main(int argc, char **argv) {
+    int n = argc > 1 ? atoi(argv[1]) : 500, nt = argc > 2 ? atoi(argv[2]) : 3;
+    pthread_t t[16];
+    for (int i = 0; i < nt; i++) pthread_create(&t[i], 0, worker, (void *)(size_t)(i + 1));
+    int hung = 0, ok = 0;
+    for (int i = 0; i < n; i++) {
+        pid_t pid = fork();
+        if (pid == 0) {
+            char *c = malloc(1000 + i); if (c) c[0] = 1;
+            char *d = strdup("child"); free(d);
+            _exit(0);
+        }
+        if (pid < 0) { perror("fork"); break; }
+        int st, done = 0;
+        for (int w = 0; w < 1000; w++) { // 10 s
+            if (waitpid(pid, &st, WNOHANG) == pid) { done = 1; break; }
+            struct timespec ts = {0, 10 * 1000 * 1000}; nanosleep(&ts, 0);
+        }
+        if (done) ok++; else { hung++; printf("HUNG child pid %d at iter %d\n", pid, i); fflush(stdout); }
+    }
+    stop = 1;
+    for (int i = 0; i < nt; i++) pthread_join(t[i], 0);
+    printf("forkstress: forks ok=%d hung=%d\n", ok, hung);
+    return hung != 0;
+}
+CEOF
+mkdir -p "${COOKBOOK_STAGE}/usr/bin"
+${GNU_TARGET}-gcc -O1 -o "${COOKBOOK_STAGE}/usr/bin/forkstress" forkstress.c -lpthread
+'''

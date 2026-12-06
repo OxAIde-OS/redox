@@ -10,6 +10,7 @@ bash = {}
 base = "local"
 relibc = "source"
 kernel = "source"
+forkstress = {}
 bootloader = "source"
 redoxfs = "source"
 
@@ -38,6 +39,18 @@ data = """
 description = "scheduler starvation test"
 
 [service]
-cmd = "/usr/bin/sched-test"
+cmd = "/usr/bin/fork-test"
 type = "oneshot_async"
+"""
+
+[[files]]
+path = "/usr/bin/fork-test"
+mode = 0o755
+data = """
+#!/usr/bin/env bash
+log() { echo "$@" > /scheme/debug/no-preserve; }
+log "FORK-TEST start"
+forkstress 400 3 > /tmp/fs.txt 2>&1
+log "FORK-TEST result: $(tail -n 3 /tmp/fs.txt | tr '\\n' ' ')"
+log "FORK-TEST end"
 """
