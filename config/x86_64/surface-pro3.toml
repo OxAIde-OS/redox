@@ -32,6 +32,8 @@ libdrm = "source"
 # render node (built from source with the recipe's gallium-drivers)
 mesa = "source"
 mesa-nollvm = "source"
+# COSMIC apps as Wayland clients of cosmic-comp (fork, wayland feature; #21)
+cosmic-term = "source"
 mesa-glu = {}
 gears = {}
 osdemo = {}
