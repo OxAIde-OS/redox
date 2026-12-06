@@ -633,6 +633,19 @@ touch $L/logout.flag
 for p in $(cat $L/session.pids 2>/dev/null); do kill $p 2>/dev/null; done
 [ -f $L/sp3-launcher.pid ] && kill $(cat $L/sp3-launcher.pid) 2>/dev/null
 [ -f $L/cosmic-comp.pid ] && kill $(cat $L/cosmic-comp.pid) 2>/dev/null
+# Apps launched from the library (Orbital windows) and the panel's helper processes outlive the comp:
+# end the ones we know by exact process name (first numeric field of `ps` = pid, never a pattern match).
+NAMES=" cosmic-panel-button cosmic-applet-time cosmic-panel cosmic-bg cosmic-app-library cosmic-term cosmic-files cosmic-edit servoshell servo "
+ps 2>/dev/null | while IFS= read -r line; do
+    set -- $line
+    pid=$1
+    case "$pid" in ''|*[!0-9]*) continue ;; esac
+    [ "$pid" = "$$" ] && continue
+    for w in "$@"; do
+        b=${w##*/}
+        case "$NAMES" in *" $b "*) kill $pid 2>/dev/null; break ;; esac
+    done
+done
 '''
 
 [[files]]
