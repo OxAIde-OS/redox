@@ -1,0 +1,6 @@
+# rtbench (ssh + netbench + root key) with the preempt_wake kernel, for TLB-shootdown stress. Refs old-tracker#18
+include = ["qemu-virt-rtbench.toml"]
+
+[packages]
+kernel = "ignore"
+kernel-pw = "source"
