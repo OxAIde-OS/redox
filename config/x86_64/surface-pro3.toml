@@ -34,6 +34,8 @@ mesa = "source"
 mesa-nollvm = "source"
 # COSMIC apps as Wayland clients of cosmic-comp (fork, wayland feature; #21)
 cosmic-term = "source"
+cosmic-files = "source"
+cosmic-edit = "source"
 mesa-glu = {}
 gears = {}
 osdemo = {}
