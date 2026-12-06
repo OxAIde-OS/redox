@@ -1,0 +1,47 @@
+# Mesa drivers without LLVM (crocus + softpipe) for the SP3 COSMIC session (old-tracker#20).
+# The stock build links one 27 MB dri .so against the 95 MB libLLVM; every EGL client pays for loading and
+# relocating it (3.8-6.7 s per process on the SP3). Only /usr/lib/dri-nollvm is installed; sp3-session points
+# LIBGL_DRIVERS_PATH at it (touch /etc/cosmic-llvm-dri.enable to keep the LLVM drivers).
+[source]
+same_as = "../mesa"
+
+[package]
+description = "Mesa gallium drivers (crocus, softpipe) built without LLVM, in /usr/lib/dri-nollvm"
+dependencies = ["mesa"]
+
+[build]
+template = "custom"
+dependencies = [
+    "expat",
+    "libdrm",
+    "liborbital",
+    "libwayland",
+    "wayland-protocols",
+    "zlib",
+]
+script = """
+DYNAMIC_INIT
+COOKBOOK_NINJA_FLAGS+=(-k 0)
+
+mkdir -p "${COOKBOOK_SYSROOT}/usr/bin"
+ln -sf /usr/bin/wayland-scanner "${COOKBOOK_SYSROOT}/usr/bin/wayland-scanner"
+
+export CFLAGS+=" -DHAVE_PTHREAD=1 -I${COOKBOOK_SYSROOT}/include/libdrm"
+export LDFLAGS+=" -lorbital"
+
+COOKBOOK_MESON_FLAGS+=(-Degl=enabled -Dplatforms=redox,wayland -Dvulkan-drivers=)
+
+cookbook_meson \
+    -Ddri-drivers-path=/usr/lib/dri \
+    -Dglx=disabled \
+    -Dllvm=disabled \
+    -Dosmesa=false \
+    -Dshader-cache=disabled \
+    -Dgallium-drivers=swrast,crocus
+
+# keep only the drivers, under their own directory
+mkdir -p "${COOKBOOK_STAGE}.keep/usr/lib"
+mv "${COOKBOOK_STAGE}/usr/lib/dri" "${COOKBOOK_STAGE}.keep/usr/lib/dri-nollvm"
+rm -rf "${COOKBOOK_STAGE}"
+mv "${COOKBOOK_STAGE}.keep" "${COOKBOOK_STAGE}"
+"""

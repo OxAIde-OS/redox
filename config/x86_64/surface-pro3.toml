@@ -31,6 +31,7 @@ libdrm = "source"
 # OpenGL: llvmpipe, plus crocus (Haswell) and iris (Gen12) on i915d's
 # render node (built from source with the recipe's gallium-drivers)
 mesa = "source"
+mesa-nollvm = "source"
 mesa-glu = {}
 gears = {}
 osdemo = {}
@@ -502,6 +503,9 @@ export XDG_STATE_HOME=$HOME/.local/state
 export XDG_CONFIG_DIRS=/etc/xdg
 export XDG_DATA_DIRS=/usr/local/share:/usr/share
 export COSMIC_DISABLE_XWAYLAND=1
+# LLVM-free Mesa drivers (crocus + softpipe, mesa-nollvm): the stock dri .so drags in the 95 MB libLLVM and each
+# EGL client spent 4-7 s loading it (#20). touch /etc/cosmic-llvm-dri.enable for the stock LLVM drivers.
+if [ ! -e /etc/cosmic-llvm-dri.enable ] && [ -d /usr/lib/dri-nollvm ]; then export LIBGL_DRIVERS_PATH=/usr/lib/dri-nollvm; fi
 # GPU rendering for the comp (crocus on the render node) is the default (the CPU
 # window-surface path shows nothing but a cursor on the SP3). touch /etc/cosmic-gpu.disable for the CPU path.
 if [ ! -e /etc/cosmic-gpu.disable ]; then export COSMIC_GPU=1; fi
@@ -561,6 +565,14 @@ data = '''
 # even single-threaded). touch /etc/servo-gl to use Mesa's default driver instead.
 # touch /etc/servo-gpu to render on the Intel GPU (crocus via the i915d render node; needs the
 # Mesa build with surfaceless window surfaces, sp3-egl-window.patch; #5).
+# Started from the COSMIC app library it inherits WAYLAND_DISPLAY=wayland-1 and winit would pick Wayland
+# (cosmic-comp: black window, #21). Servo is an Orbital client: touch /etc/servo-wayland to keep it.
+if [ ! -e /etc/servo-wayland ]; then
+    unset WAYLAND_DISPLAY
+    : "${DISPLAY:=orbital:99.0}"
+    : "${ORBITAL_DISPLAY:=/scheme/orbital}"
+    export DISPLAY ORBITAL_DISPLAY
+fi
 if [ -e /etc/servo-gpu ]; then
     export EGL_PLATFORM=surfaceless MESA_LOADER_DRIVER_OVERRIDE=crocus
 elif [ ! -e /etc/servo-gl ]; then
