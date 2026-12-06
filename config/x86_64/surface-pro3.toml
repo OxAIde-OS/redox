@@ -512,6 +512,8 @@ if [ -e /etc/cosmic-gpu-noread.enable ]; then export COSMIC_GPU_NOREAD=1; fi
 if [ ! -e /etc/cosmic-gpu-pbo.enable ]; then export COSMIC_GPU_DIRECT=1; fi
 # Key/shortcut logging in the comp log: touch /etc/cosmic-keylog.enable
 if [ -e /etc/cosmic-keylog.enable ]; then export COSMIC_KEYLOG=1; fi
+# #20 timing: touch /etc/cosmic-egl-debug.enable for Mesa/EGL driver-load logging in the comp/panel logs
+if [ -e /etc/cosmic-egl-debug.enable ]; then export EGL_LOG_LEVEL=debug LIBGL_DEBUG=verbose; fi
 mkdir -p "$XDG_RUNTIME_DIR" "$XDG_CONFIG_HOME" "$XDG_DATA_HOME" "$XDG_CACHE_HOME" "$XDG_STATE_HOME"
 chmod 700 "$XDG_RUNTIME_DIR" 2>/dev/null
 glib-compile-schemas /usr/share/glib-2.0/schemas/ 2>/dev/null
@@ -659,6 +661,37 @@ gtk-icon-theme-name = "Cosmic"
 # Try-boot (bootloader fork): usr/lib/boot/{kernel,initfs}.try are started once; a try that reaches
 # userspace and survives a minute is promoted here (stable -> .prev, .try -> stable). The bootloader tells
 # us it booted the try files with BOOT_TRY=1 in /scheme/sys/env. Without that nothing happens.
+# #20: the Mesa drivers are one 27 MB dri .so + the 95 MB libLLVM; the first EGL init in the comp (4.5 s)
+# is most likely reading them cold from the SD. Read them once in the background at boot so the
+# login -> comp start finds them in the redoxfs cache. Logs the cold read time to /var/log/sp3-prewarm.log.
+# touch /etc/sp3-prewarm.disable to skip.
+[[files]]
+path = "/usr/lib/init.d/96_sp3_prewarm.service"
+data = """
+[unit]
+description = "Pre-read the Mesa drivers into the page cache"
+
+[service]
+cmd = "/usr/bin/sp3-prewarm"
+type = "oneshot_async"
+"""
+
+[[files]]
+path = "/usr/bin/sp3-prewarm"
+mode = 0o755
+data = '''
+#!/usr/bin/env bash
+[ -e /etc/sp3-prewarm.disable ] && exit 0
+LOG=/var/log/sp3-prewarm.log
+for f in /usr/lib/libLLVM.so.21.1 /usr/lib/dri/crocus_dri.so /usr/lib/libEGL.so.1.0.0 /usr/lib/libgbm.so.1.0.0 /usr/lib/libglapi.so.0.0.0; do
+    [ -e "$f" ] || continue
+    t0=${EPOCHREALTIME/./}
+    cat "$f" > /dev/null 2>&1
+    t1=${EPOCHREALTIME/./}
+    echo "prewarm $f $(( (t1 - t0) / 1000 )) ms" >> $LOG 2>/dev/null
+done
+'''
+
 [[files]]
 path = "/usr/lib/init.d/95_boot_promote.service"
 data = """
