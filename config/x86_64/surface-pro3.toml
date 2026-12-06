@@ -545,10 +545,20 @@ if [ -e /etc/cosmic-bar.enable ]; then
 fi
 # Without the bar Orbital must not reserve its 48 px strip (the comp window would leave it empty).
 if [ -z "$BAR" ]; then touch /tmp/orbital-no-taskbar; else rm -f /tmp/orbital-no-taskbar; fi
-cosmic-comp wayland-session >$LOGD/cosmic-comp.log 2>&1
+rm -f $LOGD/logout.flag $LOGD/session.pids
+cosmic-comp wayland-session >$LOGD/cosmic-comp.log 2>&1 &
+COMP=$!
+echo $COMP > $LOGD/cosmic-comp.pid
+wait $COMP
+rm -f /tmp/orbital-no-taskbar
+# Log out (sp3-logout): end the session, Orbital goes back to the login screen.
+if [ -e $LOGD/logout.flag ]; then
+    rm -f $LOGD/logout.flag
+    for p in $(cat $LOGD/session.pids 2>/dev/null); do kill $p 2>/dev/null; done
+    exit 0
+fi
 # cosmic-comp ended or failed to start: keep the bar, else the classic desktop (with its strip)
 if [ -n "$BAR" ]; then wait; fi
-rm -f /tmp/orbital-no-taskbar
 exec launcher
 '''
 
@@ -610,6 +620,79 @@ data = """
 }
 """
 
+# Log out / Restart / Shut down from the COSMIC app library (no Orbital bar any more, #21).
+[[files]]
+path = "/usr/bin/sp3-logout"
+mode = 0o755
+data = '''
+#!/usr/bin/env bash
+# End the COSMIC session: sp3-session sees the flag when cosmic-comp ends, stops the session
+# helpers (panel, wallpaper) and exits, so Orbital shows the login screen again.
+L=${XDG_RUNTIME_DIR:-/tmp/xdg-run-$(id -u)}
+touch $L/logout.flag
+for p in $(cat $L/session.pids 2>/dev/null); do kill $p 2>/dev/null; done
+[ -f $L/sp3-launcher.pid ] && kill $(cat $L/sp3-launcher.pid) 2>/dev/null
+[ -f $L/cosmic-comp.pid ] && kill $(cat $L/cosmic-comp.pid) 2>/dev/null
+'''
+
+[[files]]
+path = "/usr/bin/sp3-power"
+mode = 0o755
+data = '''
+#!/usr/bin/env bash
+# sp3-power restart|shutdown: ACPI via /scheme/sys/kstop (the same `shutdown` the console uses).
+# A normal user may not be allowed to open kstop: then fall back to sudo (passwordless user).
+case "$1" in
+    restart) A="-r" ;;
+    shutdown) A="" ;;
+    *) echo "usage: sp3-power restart|shutdown" >&2; exit 2 ;;
+esac
+L=${XDG_RUNTIME_DIR:-/tmp}
+sync
+if shutdown $A >> $L/sp3-power.log 2>&1; then exit 0; fi
+echo "sp3-power: direct shutdown failed, trying sudo" >> $L/sp3-power.log
+echo "" | sudo shutdown $A >> $L/sp3-power.log 2>&1
+'''
+
+[[files]]
+path = "/usr/share/applications/sp3-logout.desktop"
+data = """
+[Desktop Entry]
+Name=Log Out
+Comment=End the COSMIC session
+Exec=sp3-logout
+Icon=system-log-out
+Terminal=false
+Type=Application
+Categories=System;
+"""
+
+[[files]]
+path = "/usr/share/applications/sp3-restart.desktop"
+data = """
+[Desktop Entry]
+Name=Restart
+Comment=Restart the computer
+Exec=sp3-power restart
+Icon=system-reboot
+Terminal=false
+Type=Application
+Categories=System;
+"""
+
+[[files]]
+path = "/usr/share/applications/sp3-shutdown.desktop"
+data = """
+[Desktop Entry]
+Name=Shut Down
+Comment=Power off the computer
+Exec=sp3-power shutdown
+Icon=system-shutdown
+Terminal=false
+Type=Application
+Categories=System;
+"""
+
 # Run a GUI program from a shell that is not part of the Orbital session (ssh testing):
 #   sp3-gui servo
 [[files]]
@@ -654,7 +737,9 @@ data = '''
 L=${XDG_RUNTIME_DIR:-/tmp}
 echo "wayland-session started: WAYLAND_DISPLAY=$WAYLAND_DISPLAY" > $L/wayland-session.log
 cosmic-bg >$L/cosmic-bg.log 2>&1 &
+echo $! >> $L/session.pids
 cosmic-panel >$L/cosmic-panel.log 2>&1 &
+echo $! >> $L/session.pids
 # The COSMIC app library is a full-screen layer surface that recommits its whole buffer on every
 # pointer move (a full-screen readback each time): the Orbital bar is the launcher now. Ctrl+Alt+A /
 # Alt+Space still start it; touch /etc/cosmic-applib.enable to start it at login again.
