@@ -664,7 +664,6 @@ Exec=sp3-logout
 Icon=system-log-out
 Terminal=false
 Type=Application
-Categories=System;
 """
 
 [[files]]
@@ -677,7 +676,6 @@ Exec=sp3-power restart
 Icon=system-reboot
 Terminal=false
 Type=Application
-Categories=System;
 """
 
 [[files]]
@@ -690,7 +688,6 @@ Exec=sp3-power shutdown
 Icon=system-shutdown
 Terminal=false
 Type=Application
-Categories=System;
 """
 
 # Run a GUI program from a shell that is not part of the Orbital session (ssh testing):
