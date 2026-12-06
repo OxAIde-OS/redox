@@ -529,11 +529,11 @@ if ! grep -q 'Single((' $BGD/all 2>/dev/null; then
 fi
 echo "sp3-session: user $(id -un) uid $UID_ HOME=$HOME PATH=$PATH" > $LOGD/sp3-session.log
 
-# The classic Orbital bar (start menu with every installed app, clock) stays in front of the
-# fullscreen comp window: the COSMIC panel has no applets yet, so this is the way to start apps.
-# touch /etc/cosmic-bar.disable to run without it.
+# The COSMIC panel (app library button, clock) replaces the classic Orbital bar, which only
+# slowed the session start (it loads every app icon while the comp starts). It is still the only
+# GUI way to log out/shut down (no cosmic-applet-power yet): touch /etc/cosmic-bar.enable for it.
 BAR=
-if [ ! -e /etc/cosmic-bar.disable ]; then
+if [ -e /etc/cosmic-bar.enable ]; then
     # Apps started from the bar (Wayland ones such as cosmic-term/files) need the comp's socket name.
     export WAYLAND_DISPLAY=wayland-1
     launcher >$LOGD/launcher-bar.log 2>&1 &
