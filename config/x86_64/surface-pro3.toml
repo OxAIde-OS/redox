@@ -539,9 +539,12 @@ if [ -e /etc/cosmic-bar.enable ]; then
     launcher >$LOGD/launcher-bar.log 2>&1 &
     BAR=1
 fi
+# Without the bar Orbital must not reserve its 48 px strip (the comp window would leave it empty).
+if [ -z "$BAR" ]; then touch /tmp/orbital-no-taskbar; else rm -f /tmp/orbital-no-taskbar; fi
 cosmic-comp wayland-session >$LOGD/cosmic-comp.log 2>&1
-# cosmic-comp ended or failed to start: keep the bar, else the classic desktop
+# cosmic-comp ended or failed to start: keep the bar, else the classic desktop (with its strip)
 if [ -n "$BAR" ]; then wait; fi
+rm -f /tmp/orbital-no-taskbar
 exec launcher
 '''
 
