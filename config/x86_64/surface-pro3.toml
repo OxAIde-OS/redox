@@ -513,6 +513,9 @@ if [ ! -e /etc/cosmic-llvm-dri.enable ] && [ -d /usr/lib/dri-nollvm ]; then expo
 # GPU rendering for the comp (crocus on the render node) is the default (the CPU
 # window-surface path shows nothing but a cursor on the SP3). touch /etc/cosmic-gpu.disable for the CPU path.
 if [ ! -e /etc/cosmic-gpu.disable ]; then export COSMIC_GPU=1; fi
+# The comp itself gets MESA_LOADER_DRIVER_OVERRIDE=crocus below; once its EGL display is up it switches the override to
+# this for the clients it spawns (panel/dock/apps need swrast over wl_shm: crocus clients never attach a buffer, #20).
+export COSMIC_CLIENT_MESA_DRIVER=swrast
 # Freeze bisect: render on the GPU but skip the readback: touch /etc/cosmic-gpu-noread.enable
 if [ -e /etc/cosmic-gpu-noread.enable ]; then export COSMIC_GPU_NOREAD=1; fi
 # GPU readback straight into memory (default): the PBO readback froze the whole SP3 within ~1 min.
