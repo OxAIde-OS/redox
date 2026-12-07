@@ -6,10 +6,9 @@ dependencies = ["liborbital", "libwayland", "libffi", "expat", "libdrm"]
 [source]
 git = "https://gitlab.redox-os.org/redox-os/mesa.git"
 upstream = "https://gitlab.freedesktop.org/mesa/mesa"
-branch = "redox-24.0"
-shallow_clone = true
+rev = "9850ea1ad7d687240757ebf9a73760ceb4ba28a9"
 # i915d render node: crocus/iris on Redox (SP3 fork)
-patches = ["sp3-intel.patch", "sp3-egl-window.patch"]
+patches = ["sp3-intel.patch", "sp3-egl-window.patch", "sp3-loader-redox.patch"]
 [build]
 template = "custom"
 dependencies = [

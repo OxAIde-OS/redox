@@ -1,0 +1,15 @@
+diff --git a/src/util/u_debug.h b/src/util/u_debug.h
+index 8e8319c06..392cd34c0 100644
+--- a/src/util/u_debug.h
++++ b/src/util/u_debug.h
+@@ -399,6 +399,10 @@ __normal_user(void)
+ {
+ #if defined(_WIN32)
+    return true;
++#elif defined(__redox__)
++   /* SP3 (#20): processes started by orblogin have real != effective ids, which silently disabled
++    * MESA_LOADER_DRIVER_OVERRIDE / LIBGL_DRIVERS_PATH. Redox has no setuid executables. */
++   return true;
+ #else
+    return geteuid() == getuid() && getegid() == getgid();
+ #endif

@@ -550,7 +550,14 @@ fi
 # Without the bar Orbital must not reserve its 48 px strip (the comp window would leave it empty).
 if [ -z "$BAR" ]; then touch /tmp/orbital-no-taskbar; else rm -f /tmp/orbital-no-taskbar; fi
 rm -f $LOGD/logout.flag $LOGD/session.pids
-cosmic-comp wayland-session >$LOGD/cosmic-comp.log 2>&1 &
+# The comp renders on the GPU through a surfaceless EGL display on the i915d render node; Mesa cannot map that
+# node to a driver by itself, so name it (only for the comp: the Wayland clients use swrast over wl_shm; #20).
+# Needs libEGL with sp3-loader-redox.patch (the override is otherwise ignored in orblogin sessions).
+if [ ! -e /etc/cosmic-gpu.disable ]; then
+    MESA_LOADER_DRIVER_OVERRIDE=crocus cosmic-comp wayland-session >$LOGD/cosmic-comp.log 2>&1 &
+else
+    cosmic-comp wayland-session >$LOGD/cosmic-comp.log 2>&1 &
+fi
 COMP=$!
 echo $COMP > $LOGD/cosmic-comp.pid
 wait $COMP
