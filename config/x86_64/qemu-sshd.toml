@@ -139,9 +139,12 @@ for i in 1 2 3 4 5 6; do
 done
 sleep 10
 log "ABORT-TEST snapshot A"; snap
-for k in 1 2 3; do
+for k in 1; do
     sleep 10
     log "ABORT-TEST snapshot +$((k*10))s"; snap
 done
+log "SSHC-TEST 127.0.0.1 start"
+ssh -vvv -o StrictHostKeyChecking=no -o BatchMode=yes -o ConnectTimeout=10 -o KexAlgorithms=curve25519-sha256 127.0.0.1 true 2>&1 | while IFS= read -r l; do case "$l" in *identity*|*pubkey*) ;; *) log "SSHC $l";; esac; done
+log "SSHC-TEST done"
 log "ABORT-TEST end"
 '''
