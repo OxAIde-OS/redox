@@ -1,0 +1,147 @@
+# x86_64 QEMU image reproducing the aborted-pre-auth-ssh-connection spin (old-tracker#18):
+# sshd runs, a service opens and closes a few TCP connections to :22 without a handshake, then logs the
+# CPU time of every sshd* context twice, 10 s apart (a leaked spinning sshd-auth keeps growing).
+include = ["../minimal.toml"]
+
+[general]
+filesystem_size = 512
+
+[packages]
+bash = {}
+base = "local"
+relibc = "source"
+kernel = "source"
+bootloader = "source"
+redoxfs = "source"
+openssh = "source"
+
+[[files]]
+path = "/etc/ssh/sshd_config"
+postinstall = true
+data = """
+Port 22
+# IPv6 is not working on Redox yet
+AddressFamily inet
+HostKey /etc/ssh/ssh_host_ed25519_key
+HostKey /etc/ssh/ssh_host_ecdsa_key
+HostKey /etc/ssh/ssh_host_rsa_key
+# Root by key only, for driver bring-up (probing needs root).
+PermitRootLogin prohibit-password
+PubkeyAuthentication yes
+AuthorizedKeysFile .ssh/authorized_keys
+PasswordAuthentication no
+KbdInteractiveAuthentication no
+PermitEmptyPasswords no
+Subsystem sftp /usr/libexec/sftp-server
+# Drop unauthenticated connections after 60 s. relibc has no setitimer(),
+# so the openssh recipe patch emulates the timer with alarm().
+LoginGraceTime 60
+"""
+
+# OpenSSH privilege separation user and chroot directory.
+# Fixed uid below 1000 so `user` keeps uid 1000. Its home must NOT be
+# /var/empty: the installer creates users after files and chowns each home
+# to its user, but sshd requires /var/empty to be root-owned.
+# bash as root's shell, for SSH sessions and scripts. (The SSH hangs that
+# first looked shell-related were relibc's poll queue shared across fork.)
+[users.root]
+password = "password"
+uid = 0
+gid = 0
+shell = "/usr/bin/bash"
+
+[users.sshd]
+password = ""
+uid = 74
+gid = 74
+home = "/var/lib/sshd"
+shell = "/usr/bin/false"
+
+
+
+[[files]]
+path = "/var/empty"
+data = ""
+directory = true
+mode = 0o755
+postinstall = true
+uid = 0
+gid = 0
+
+[[files]]
+path = "/usr/lib/init.d/20_ssh-keygen.service"
+data = """
+[unit]
+description = "Generate SSH host keys"
+
+[service]
+cmd = "ssh-keygen"
+args = ["-A"]
+type = "oneshot"
+"""
+
+[[files]]
+path = "/usr/lib/init.d/20_sshd.service"
+data = """
+[unit]
+description = "OpenSSH server"
+requires_weak = [
+    "10_net.target",
+    "20_ssh-keygen.service",
+]
+
+[service]
+cmd = "/usr/bin/sshd"
+args = ["-D", "-e"]
+type = "oneshot_async"
+"""
+
+# System log kept beyond a crash or reboot: every log line (daemons and
+# kernel, with a replay of the boot) goes
+# - to /var/log/boot/boot.0.log on the root disk, one file per boot (the
+#   last 10 kept: boot.1 is the boot before, e.g. one that froze), and
+# - over UDP to the dev PC (receiver: tools/sp3/netlog-recv.py,
+#   ~/sp3-logs/) once the network is up; the PC's address is its DHCP
+#   lease.
+# Wi-Fi SSID/key are redacted in both. Started early: it waits for the
+# network itself.
+
+[[files]]
+path = "/usr/lib/init.d/97_sshd_abort.service"
+data = '''
+[unit]
+description = "aborted pre-auth ssh connections"
+
+[service]
+cmd = "/usr/bin/sshd-abort-test"
+type = "oneshot_async"
+'''
+
+[[files]]
+path = "/usr/bin/sshd-abort-test"
+mode = 0o755
+data = '''
+#!/usr/bin/env bash
+log() { echo "$@" > /scheme/debug/no-preserve; }
+snap() {
+    local l
+    while IFS= read -r l; do case "$l" in *sshd*) log "CTX $l";; esac; done < /scheme/sys/context
+}
+log "ABORT-TEST start"
+sleep 25
+snap
+for i in 1 2 3 4 5 6; do
+    exec 3<>/scheme/tcp/127.0.0.1:22
+    read -t 3 -u 3 line
+    log "ABORT-TEST $i banner=$line"
+    exec 3<&-
+    sleep 1
+done
+sleep 10
+log "ABORT-TEST snapshot A"; snap
+for k in 1 2 3; do
+    sleep 10
+    log "ABORT-TEST snapshot +$((k*10))s"; snap
+done
+log "ABORT-TEST end"
+'''
