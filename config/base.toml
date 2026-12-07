@@ -54,6 +54,8 @@ schemes = [
   "file",
   # Display schemes
   "display*",
+  # GPU render nodes (i915d gpu.i915): the COSMIC comp renders on crocus through them (old-tracker#20)
+  "gpu*",
   # Other schemes
   "proc",
   "pty",
