@@ -1,0 +1,40 @@
+[build]
+template = "custom"
+dependencies = ["mesa", "libdrm", "liborbital", "libwayland", "libffi", "expat", "zlib"]
+script = '''
+cat > egltest.c <<'CEOF'
+// egltest (old-tracker#20): which GL does a surfaceless EGL display get, as which uid?
+// usage: egltest   (env: EGL_LOG_LEVEL=debug MESA_LOADER_DRIVER_OVERRIDE=crocus LIBGL_DRIVERS_PATH=...)
+#include <EGL/egl.h>
+#include <EGL/eglext.h>
+#include <GLES2/gl2.h>
+#include <errno.h>
+#include <fcntl.h>
+#include <stdio.h>
+#include <string.h>
+#include <unistd.h>
+int main(void) {
+    printf("uid %d euid %d gid %d egid %d\n", getuid(), geteuid(), getgid(), getegid());
+    int fd = open("/dev/dri/renderD128", O_RDWR | O_CLOEXEC);
+    printf("open /dev/dri/renderD128: fd %d errno %d (%s)\n", fd, fd < 0 ? errno : 0, fd < 0 ? strerror(errno) : "ok");
+    if (fd >= 0) close(fd);
+    PFNEGLGETPLATFORMDISPLAYEXTPROC gpd = (PFNEGLGETPLATFORMDISPLAYEXTPROC)eglGetProcAddress("eglGetPlatformDisplayEXT");
+    EGLDisplay d = gpd ? gpd(EGL_PLATFORM_SURFACELESS_MESA, EGL_DEFAULT_DISPLAY, NULL) : eglGetDisplay(EGL_DEFAULT_DISPLAY);
+    EGLint maj, min;
+    if (!eglInitialize(d, &maj, &min)) { printf("eglInitialize failed: 0x%x\n", eglGetError()); return 1; }
+    printf("EGL %d.%d vendor '%s' client apis '%s'\n", maj, min, eglQueryString(d, EGL_VENDOR), eglQueryString(d, EGL_CLIENT_APIS));
+    eglBindAPI(EGL_OPENGL_ES_API);
+    EGLConfig cfg; EGLint n = 0;
+    EGLint ca[] = {EGL_RENDERABLE_TYPE, EGL_OPENGL_ES2_BIT, EGL_NONE};
+    if (!eglChooseConfig(d, ca, &cfg, 1, &n) || n < 1) { printf("no config (0x%x)\n", eglGetError()); return 1; }
+    EGLint xa[] = {EGL_CONTEXT_CLIENT_VERSION, 2, EGL_NONE};
+    EGLContext c = eglCreateContext(d, cfg, EGL_NO_CONTEXT, xa);
+    if (c == EGL_NO_CONTEXT) { printf("eglCreateContext failed 0x%x\n", eglGetError()); return 1; }
+    if (!eglMakeCurrent(d, EGL_NO_SURFACE, EGL_NO_SURFACE, c)) { printf("eglMakeCurrent failed 0x%x\n", eglGetError()); return 1; }
+    printf("GL_RENDERER '%s' GL_VERSION '%s'\n", glGetString(GL_RENDERER), glGetString(GL_VERSION));
+    return 0;
+}
+CEOF
+mkdir -p "${COOKBOOK_STAGE}/usr/bin"
+${GNU_TARGET}-gcc -O1 -I"${COOKBOOK_SYSROOT}/usr/include" -o "${COOKBOOK_STAGE}/usr/bin/egltest" egltest.c -L"${COOKBOOK_SYSROOT}/usr/lib" -lEGL -lGLESv2 -lgbm -lglapi -lwayland-server -lwayland-client -lorbital -L${COOKBOOK_SYSROOT}/usr/lib -ldrm -lffi -lexpat -lz
+'''
