@@ -1,0 +1,6 @@
+# rpi4 with the preempt_wake kernel (opt-in; wedges after 10-25 min, old-tracker#18)
+include = ["rpi4.toml"]
+
+[packages]
+kernel = "ignore"
+kernel-pw = "source"
