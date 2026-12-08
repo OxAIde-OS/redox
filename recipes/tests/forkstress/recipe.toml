@@ -4,6 +4,7 @@ script = '''
 cat > forkstress.c <<'CEOF'
 // fork stress (old-tracker#20): worker threads hammer malloc/free while the main thread forks;
 // the child mallocs before _exit. A child that never exits = heap lock inherited locked.
+#include <fcntl.h>
 #include <pthread.h>
 #include <stdio.h>
 #include <stdlib.h>
@@ -22,6 +23,10 @@ static void *worker(void *a) {
         free(p[i]);
         p[i] = malloc(16 + (s >> 16) % 4096);
         if (p[i]) memset(p[i], 1, 16);
+        // fd-table churn (file-table mutex + allocation): a fork that holds the heap lock while waiting for the
+        // file-table mutex deadlocks against a thread doing this (old-tracker#21)
+        int fd = open("/scheme/null", O_RDONLY);
+        if (fd >= 0) { int d = dup(fd); if (d >= 0) close(d); close(fd); }
     }
     return 0;
 }
