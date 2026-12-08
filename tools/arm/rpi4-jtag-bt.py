@@ -63,10 +63,14 @@ try:
             for _ in range(32):
                 if fp is None or fp < 0xffff000000000000 or fp % 8:
                     break
-                v = cmd(f"read_memory 0x{fp:x} 64 2").split()
-                if len(v) < 2:
+                v = cmd(f"read_memory 0x{fp:x} 32 4").split()  # 64-bit reads are garbled over remote_bitbang
+                if len(v) < 4:
                     break
-                nfp, lr = int(v[0], 0), int(v[1], 0)
+                try:
+                    w = [int(x, 0) for x in v]
+                except ValueError:
+                    break
+                nfp, lr = w[0] | w[1] << 32, w[2] | w[3] << 32
                 if lr >> 40 != 0xffffff:  # not kernel text: end of the chain
                     break
                 addrs.append(lr)

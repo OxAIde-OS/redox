@@ -14,6 +14,9 @@ cat > forkstress.c <<'CEOF'
 #include <unistd.h>
 
 static volatile int stop;
+static pthread_mutex_t fm = PTHREAD_MUTEX_INITIALIZER;
+static pthread_cond_t fc = PTHREAD_COND_INITIALIZER;
+static volatile unsigned fgen;
 static void *worker(void *a) {
     void *p[64]; unsigned s = (unsigned)(size_t)a;
     memset(p, 0, sizeof p);
@@ -25,6 +28,17 @@ static void *worker(void *a) {
         if (p[i]) memset(p[i], 1, 16);
         // fd-table churn (file-table mutex + allocation): a fork that holds the heap lock while waiting for the
         // file-table mutex deadlocks against a thread doing this (old-tracker#21)
+        // futex traffic (mutex + condvar ping-pong) on pages the forking thread keeps turning copy-on-write: a valid
+        // user address must never make futex fail (relibc panics on EFAULT) (old-tracker#32)
+        if (((size_t)a & 1) == 0) {
+            struct timespec ts; clock_gettime(CLOCK_REALTIME, &ts); ts.tv_nsec += 2 * 1000 * 1000;
+            if (ts.tv_nsec >= 1000000000) { ts.tv_sec++; ts.tv_nsec -= 1000000000; }
+            pthread_mutex_lock(&fm);
+            fgen++;
+            pthread_cond_broadcast(&fc);
+            pthread_cond_timedwait(&fc, &fm, &ts);
+            pthread_mutex_unlock(&fm);
+        }
         int fd = open("/scheme/null", O_RDONLY);
         if (fd >= 0) { int d = dup(fd); if (d >= 0) close(d); close(fd); }
     }
