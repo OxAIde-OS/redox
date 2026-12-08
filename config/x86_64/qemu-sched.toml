@@ -50,7 +50,14 @@ data = """
 #!/usr/bin/env bash
 log() { echo "$@" > /scheme/debug/no-preserve; }
 log "FORK-TEST start"
-forkstress 400 3 > /tmp/fs.txt 2>&1
-log "FORK-TEST result: $(tail -n 3 /tmp/fs.txt | tr '\\n' ' ')"
+( while true; do netbench schemert -C 4 -n 250000 -b 64 -m free -H 4 > /tmp/nbh.txt 2>&1; done ) &
+for c in 1 2 3 4 5 6 7 8 9 10 11 12 13 14 15 16 17 18 19 20; do
+    forkstress 300 3 > /tmp/fs$c.txt 2>&1 &
+    FP=$!
+    t=0
+    while kill -0 $FP 2>/dev/null && [ $t -lt 90 ]; do sleep 1; t=$((t+1)); done
+    if kill -0 $FP 2>/dev/null; then log "FORK-TEST cycle $c HUNG after ${t}s"; log "$(cat /scheme/sys/context | head -60)"; break; fi
+    log "FORK-TEST cycle $c ok in ${t}s: $(tail -n 1 /tmp/fs$c.txt)"
+done
 log "FORK-TEST end"
 """
