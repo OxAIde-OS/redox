@@ -1,0 +1,19 @@
+diff --git a/ports/servoshell/desktop/gui.rs b/ports/servoshell/desktop/gui.rs
+index a06eec7d7ee..f0f4af4957c 100644
+--- a/ports/servoshell/desktop/gui.rs
++++ b/ports/servoshell/desktop/gui.rs
+@@ -294,6 +294,14 @@ impl Gui {
+         winit_window: &Window,
+         event: &WindowEvent,
+     ) -> EventResponse {
++        // Redox/Orbital: input events only arrive while our window is focused, and the
++        // winit Orbital backend does not always report focus to egui, so mark egui focused.
++        if matches!(
++            event,
++            WindowEvent::KeyboardInput { .. } | WindowEvent::MouseInput { .. }
++        ) {
++            self.context.egui_winit.egui_input_mut().focused = true;
++        }
+         self.context.on_window_event(winit_window, event)
+     }
+ 
