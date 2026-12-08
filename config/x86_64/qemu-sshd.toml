@@ -130,12 +130,13 @@ snap() {
 log "ABORT-TEST start"
 sleep 25
 snap
-for i in 1 2 3 4 5 6; do
+start=$SECONDS
+for i in $(seq 1 20); do
     exec 3<>/scheme/tcp/127.0.0.1:22
     read -t 3 -u 3 line
-    log "ABORT-TEST $i banner=$line"
     exec 3<&-
-    sleep 1
+    case "$line" in SSH-*) ;; *) log "ABORT-TEST $i NO BANNER: $line";; esac
+    [ $((i % 100)) = 0 ] && log "ABORT-TEST $i connections done, $((SECONDS-start)) s"
 done
 sleep 10
 log "ABORT-TEST snapshot A"; snap
@@ -143,8 +144,10 @@ for k in 1; do
     sleep 10
     log "ABORT-TEST snapshot +$((k*10))s"; snap
 done
+log "ABORT-TEST final banner check"
+exec 3<>/scheme/tcp/127.0.0.1:22; read -t 5 -u 3 line; exec 3<&-; log "ABORT-TEST final banner: $line"
 log "SSHC-TEST 127.0.0.1 start"
-ssh -vvv -o StrictHostKeyChecking=no -o BatchMode=yes -o ConnectTimeout=10 -o KexAlgorithms=curve25519-sha256 127.0.0.1 true 2>&1 | while IFS= read -r l; do case "$l" in *identity*|*pubkey*) ;; *) log "SSHC $l";; esac; done
+ssh -vvv -o StrictHostKeyChecking=no -o BatchMode=yes -o ConnectTimeout=10 127.0.0.1 true 2>&1 | while IFS= read -r l; do case "$l" in *identity*|*pubkey*) ;; *) log "SSHC $l";; esac; done
 log "SSHC-TEST done"
 log "ABORT-TEST end"
 '''
