@@ -1,0 +1,41 @@
+# QEMU desktop image for old-tracker#33: Orbital with the frame stream enabled (JPEG to 10.0.2.2:5600).
+include = ["../desktop-minimal.toml"]
+
+[general]
+filesystem_size = 1024
+
+[packages]
+bash = {}
+base = "local"
+relibc = "source"
+kernel = "source"
+orbital = "source"
+
+[[files]]
+path = "/etc/orbital-stream"
+data = "10.0.2.2 5600 10 jpeg\n"
+
+[[files]]
+path = "/usr/lib/init.d/97_orbdiag.service"
+data = '''
+[unit]
+description = "orbital diag"
+
+[service]
+cmd = "/usr/bin/orbdiag"
+type = "oneshot_async"
+'''
+
+[[files]]
+path = "/usr/bin/orbdiag"
+mode = 0o755
+data = '''
+#!/usr/bin/env bash
+log() { echo "$@" > /scheme/debug/no-preserve; }
+sleep 90
+log "ORBDIAG start"
+while IFS= read -r l; do case "$l" in *orb*|*launcher*|*vesad*|*inputd*) log "ORBDIAG CTX $l";; esac; done < /scheme/sys/context
+log "ORBDIAG stream log: $(tail -8 /tmp/orbital-stream.log 2>&1 | tr '\n' '|')"
+log "ORBDIAG ls: $(ls /scheme 2>&1 | tr '\n' ' ')"
+log "ORBDIAG orb files: $(ls /usr/lib/init.d/ | tr '\n' ' ')"
+'''
