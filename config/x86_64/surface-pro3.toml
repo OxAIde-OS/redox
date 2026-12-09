@@ -613,37 +613,26 @@ if [ -e /etc/servo-gpu ]; then
 elif [ ! -e /etc/servo-gl ]; then
     export GALLIUM_DRIVER=softpipe
 fi
-# Memory cap (#5): servoshell grew to 2.77 GB and the SP3 hung with no OOM killer. Watch its
-# private memory and kill it above the limit (/etc/servo-memlimit-mb, default 1200). A smaller
-# surface also helps: --device-pixel-ratio 1 unless /etc/servo-hidpi exists.
-LIMIT_MB=$(cat /etc/servo-memlimit-mb 2>/dev/null || echo 1200)
+# Memory guard (#5): there is no OOM killer on Redox and a runaway servoshell hung the SP3. The
+# context table's "private" column is reserved address space (GBs for a healthy Servo), so the
+# guard watches SYSTEM free memory (`free`, KiB) and kills servoshell when it drops below
+# /etc/servo-minfree-mb (default 300). Also --device-pixel-ratio 1 unless /etc/servo-hidpi exists.
+MINFREE_MB=$(cat /etc/servo-minfree-mb 2>/dev/null || echo 300)
 ARGS=()
 [ -e /etc/servo-hidpi ] || ARGS+=(--device-pixel-ratio 1)
 /usr/lib/servo/bin/servoshell "${ARGS[@]}" "$@" &
 PID=$!
 (
     while kill -0 "$PID" 2>/dev/null; do
-        sleep 5
-        while IFS= read -r l; do
-            set -- $l
-            [ "$1" = "$PID" ] || continue
-            # columns: pid ... <number> <unit> <number> <unit> name ; the first number+unit pair
-            # after the two CPU-time columns is the context's memory
-            mem=""; unit=""
-            for i in 1 2 3 4 5 6 7 8 9 10 11 12; do
-                eval "a=\${$i}"; eval "b=\${$((i+1))}"
-                case "$b" in KB|MB|GB) case "$a" in *[0-9]*.*[0-9]|*[0-9]) mem=$a; unit=$b; break;; esac;; esac
-            done
-            case "$unit" in
-                GB) f=${mem#*.}; [ "$f" = "$mem" ] && f=0; f=${f}00; f=${f:0:2}; mb=$(( ${mem%.*} * 1024 + 10#$f * 1024 / 100 ));;
-                MB) mb=${mem%.*};;
-                *) mb=0;;
-            esac
-            if [ "$mb" -gt "$LIMIT_MB" ]; then
-                echo "servo wrapper: servoshell $PID uses $mem $unit > ${LIMIT_MB} MB, killing" > /scheme/debug/no-preserve
-                kill -9 "$PID"
-            fi
-        done < /scheme/sys/context
+        sleep 3
+        out=$(free 2>/dev/null | tail -n 1)
+        set -- $out
+        freekb=$4
+        case "$freekb" in ''|*[!0-9]*) continue;; esac
+        if [ "$((freekb / 1024))" -lt "$MINFREE_MB" ]; then
+            echo "servo wrapper: free memory $((freekb / 1024)) MB < ${MINFREE_MB} MB, killing servoshell $PID" > /scheme/debug/no-preserve
+            kill -9 "$PID"
+        fi
     done
 ) &
 wait "$PID"
