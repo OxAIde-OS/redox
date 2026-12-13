@@ -1,0 +1,47 @@
+# #35/#36: redoxfs lookup latency (bash `test -e` loops, loop overhead subtracted), run for whichever redoxfs is built in.
+include = ["../minimal.toml"]
+
+[general]
+filesystem_size = 1024
+
+[packages]
+bash = {}
+coreutils = {}
+base = "local"
+relibc = "source"
+kernel = "source"
+bootloader = "source"
+redoxfs = "source"
+
+[[files]]
+path = "/usr/lib/init.d/97_lookbench.service"
+data = '''
+[unit]
+description = "lookup bench"
+
+[service]
+cmd = "/usr/bin/lookbench"
+type = "oneshot_async"
+'''
+
+[[files]]
+path = "/usr/bin/lookbench"
+mode = 0o755
+data = '''
+#!/usr/bin/env bash
+log() { echo "$@" > /scheme/debug/no-preserve; }
+sleep 20
+mkdir -p /root/lb; touch /root/lb/exists
+now() { read -r up < /scheme/sys/uname 2>/dev/null; date +%s%N; }
+t() { local s e; s=$(date +%s%N); "$@"; e=$(date +%s%N); echo $(( (e - s) / 1000 )); }
+N=2000
+for round in 1 2 3; do
+    base=$(t bash -c "for ((i=0;i<$N;i++)); do :; done")
+    miss=$(t bash -c "for ((i=0;i<$N;i++)); do [ -e /root/lb/nope ]; done")
+    miss2=$(t bash -c "for ((i=0;i<$N;i++)); do test -e /root/lb/nope; done")
+    hit=$(t bash -c "for ((i=0;i<$N;i++)); do test -e /root/lb/exists; done")
+    shm=$(t bash -c "for ((i=0;i<$N;i++)); do test -e /scheme/shm/nope; done")
+    log "LOOKBENCH round $round N=$N base_us=$base miss_us=$miss/$miss2 hit_us=$hit shm_miss_us=$shm"
+done
+log "LOOKBENCH done"
+'''

@@ -22,7 +22,7 @@ for r in recipes/*/*/recipe.toml recipes/*/*/*/recipe.toml; do
     d=$(dirname "$r")/source; [ -d "$d/.git" ] || continue
     want=$(sed -n 's/^branch *= *"\(.*\)".*/\1/p' "$r" | head -1); [ -n "$want" ] || continue
     have=$(git -C "$d" branch --show-current)
-    [ "$have" = "$want" ] || { echo "SOURCE MISMATCH: $d is on '$have', recipe says '$want'"; bad=1; }
+    [ "$have" = "$want" ] || { echo "warning: source mismatch: $d is on '$have', recipe says '$want' (cookbook resets it on build)"; }
 done
 [ $bad = 0 ] || exit 1
 echo "stamp: $(echo $seen | tr ' ' '\n' | sort -un | sed 's/^/i/' | paste -sd- -)"
