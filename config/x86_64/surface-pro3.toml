@@ -860,6 +860,68 @@ for f in /usr/lib/libLLVM.so.21.1 /usr/lib/dri/crocus_dri.so /usr/lib/libEGL.so.
 done
 '''
 
+# #20 icon lookup: libcosmic stats every directory an icon theme's index.theme lists, per icon. Trim the lists to
+# the directories that exist (first boot, ~50 ms; original kept as index.theme.orig).
+[[files]]
+path = "/usr/lib/init.d/93_icon_trim.service"
+data = """
+[unit]
+description = "Trim icon theme index.theme files to existing directories"
+
+[service]
+cmd = "/usr/bin/sp3-icon-trim"
+type = "oneshot_async"
+"""
+
+[[files]]
+path = "/usr/bin/sp3-icon-trim"
+mode = 0o755
+data = '''
+#!/usr/bin/env bash
+# Rewrite each icon theme's index.theme so that it lists only the directories that exist (#20): libcosmic's icon
+# lookup stats every listed directory x size x extension for every icon, and a failed stat costs 0.3-0.5 ms on
+# redoxfs (Pop lists 154 dirs, 64 exist; Cosmic 99/9; hicolor 649/0 = ~1.5 s per app start). The original is kept
+# as index.theme.orig (the marker: nothing is touched when it exists). touch /etc/sp3-icon-trim.disable to skip.
+[ -e /etc/sp3-icon-trim.disable ] && exit 0
+ROOT=${ICON_ROOT:-/usr/share/icons}
+for T in "$ROOT"/*; do
+    f=$T/index.theme
+    [ -f "$f" ] || continue
+    [ -e "$f.orig" ] && continue
+    # pass 1: the Directories / ScaledDirectories lists
+    dirs=""; scaled=""
+    while IFS= read -r line; do
+        case "$line" in
+            Directories=*) dirs=${line#Directories=} ;;
+            ScaledDirectories=*) scaled=${line#ScaledDirectories=} ;;
+        esac
+    done < "$f"
+    keep=""; skeep=""
+    IFS=, read -ra arr <<< "$dirs"
+    for d in "${arr[@]}"; do [ -n "$d" ] && [ -d "$T/$d" ] && keep+="${keep:+,}$d"; done
+    IFS=, read -ra arr <<< "$scaled"
+    for d in "${arr[@]}"; do [ -n "$d" ] && [ -d "$T/$d" ] && skeep+="${skeep:+,}$d"; done
+    # pass 2: write the filtered file
+    out=$f.new
+    : > "$out"
+    emit=1
+    while IFS= read -r line || [ -n "$line" ]; do
+        case "$line" in
+            "["*"]")
+                name=${line#[}; name=${name%]}
+                case ",$keep,$skeep," in
+                    *",$name,"*) emit=1 ;;
+                    *) if [ "$name" = "Icon Theme" ]; then emit=1; else emit=0; fi ;;
+                esac ;;
+            Directories=*) line="Directories=$keep" ;;
+            ScaledDirectories=*) line="ScaledDirectories=$skeep" ;;
+        esac
+        [ $emit = 1 ] && printf '%s\n' "$line" >> "$out"
+    done < "$f"
+    cp "$f" "$f.orig" && mv "$out" "$f"
+done
+'''
+
 # Try-boot of libc.so (#20): install a new libc as /usr/lib/libc.so.try. The static initfs (libc-try, before any
 # root-fs program runs) swaps it in for ONE boot (old libc -> libc.so.prev, marker libc.so.trying). This service
 # deletes the marker once the system proved usable (sshd answers with its banner), which keeps the new libc.
