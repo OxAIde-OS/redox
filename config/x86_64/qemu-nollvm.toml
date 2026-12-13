@@ -1,0 +1,49 @@
+# #20: does the LLVM-free Mesa swrast (softpipe) work for a client? gpustream renders GLES2 on a surfaceless EGL
+# display; run with the stock LLVM drivers and then with LIBGL_DRIVERS_PATH=/usr/lib/dri-nollvm.
+include = ["../minimal.toml"]
+
+[general]
+filesystem_size = 1536
+
+[packages]
+bash = {}
+base = "local"
+relibc = "source"
+kernel = "source"
+bootloader = "source"
+redoxfs = "source"
+mesa = "source"
+mesa-nollvm = "source"
+gpustream = {}
+
+[[files]]
+path = "/usr/lib/init.d/97_nollvm.service"
+data = '''
+[unit]
+description = "nollvm swrast test"
+
+[service]
+cmd = "/usr/bin/nollvm-test"
+type = "oneshot_async"
+'''
+
+[[files]]
+path = "/usr/bin/nollvm-test"
+mode = 0o755
+data = '''
+#!/usr/bin/env bash
+log() { echo "$@" > /scheme/debug/no-preserve; }
+sleep 20
+ls -l /usr/lib/dri /usr/lib/dri-nollvm | while IFS= read -r l; do log "LS $l"; done
+for mode in nollvm nollvm-softpipe; do
+    log "NOLLVM-TEST $mode start"
+    case $mode in
+        llvm) E="LIBGL_ALWAYS_SOFTWARE=1" ;;
+        nollvm) E="LIBGL_ALWAYS_SOFTWARE=1 LIBGL_DRIVERS_PATH=/usr/lib/dri-nollvm" ;;
+        nollvm-softpipe) E="LIBGL_ALWAYS_SOFTWARE=1 LIBGL_DRIVERS_PATH=/usr/lib/dri-nollvm GALLIUM_DRIVER=softpipe" ;;
+    esac
+    env $E EGL_PLATFORM=surfaceless EGL_LOG_LEVEL=debug GPUSTREAM_FILE=/tmp/gs.raw gpustream 10.0.2.2 5600 10 3 2>&1 | while IFS= read -r l; do log "GS[$mode] $l"; done
+    log "NOLLVM-TEST $mode rc done"
+done
+log "NOLLVM-TEST end"
+'''
