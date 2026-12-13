@@ -16,14 +16,15 @@ dependencies = [
     "libdrm",
     "liborbital",
     "libwayland",
-    "wayland-protocols",
     "llvm21",
+    "wayland-protocols",
     "zlib",
     # disabled, see https://gitlab.redox-os.org/redox-os/redox/-/work_items/1883
     # "libglvnd",
 ]
 dev-dependencies = [
     "llvm21.dev",
+    "host:libwayland",
 ]
 script = """
 DYNAMIC_INIT
