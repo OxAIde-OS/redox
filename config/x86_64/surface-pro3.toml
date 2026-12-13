@@ -529,6 +529,12 @@ mkdir -p "$XDG_RUNTIME_DIR" "$XDG_CONFIG_HOME" "$XDG_DATA_HOME" "$XDG_CACHE_HOME
 chmod 700 "$XDG_RUNTIME_DIR" 2>/dev/null
 glib-compile-schemas /usr/share/glib-2.0/schemas/ 2>/dev/null
 LOGD=$XDG_RUNTIME_DIR
+# Session logs go to RAM (/scheme/shm): a write to /tmp (redoxfs on the SD, write-through) costs ~13 ms per
+# line, /scheme/shm ~1.6 ms (#20). Read them as /scheme/shm/sp3-<name>.log. touch /etc/cosmic-disklog.enable
+# to keep them in $XDG_RUNTIME_DIR on the SD instead (survive a crash/reboot).
+LP=$LOGD/
+if [ ! -e /etc/cosmic-disklog.enable ] && ( : > /scheme/shm/sp3-probe ) 2>/dev/null; then LP=/scheme/shm/sp3-; fi
+export SP3_LOGP=$LP
 # Default wallpaper: the PNG cosmic-bg expects is not in the image, so use a solid colour. RON writes the
 # [f32; 3] colour as a tuple: Single((r, g, b)) (a list `[..]` fails to parse and cosmic-bg silently
 # falls back to the missing PNG).
@@ -547,7 +553,7 @@ BAR=
 if [ -e /etc/cosmic-bar.enable ]; then
     # Apps started from the bar (Wayland ones such as cosmic-term/files) need the comp's socket name.
     export WAYLAND_DISPLAY=wayland-1
-    launcher >$LOGD/launcher-bar.log 2>&1 &
+    launcher >${LP}launcher-bar.log 2>&1 &
     BAR=1
 fi
 # Without the bar Orbital must not reserve its 48 px strip (the comp window would leave it empty).
@@ -568,9 +574,9 @@ fi
 # node to a driver by itself, so name it (only for the comp: the Wayland clients use swrast over wl_shm; #20).
 # Needs libEGL with sp3-loader-redox.patch (the override is otherwise ignored in orblogin sessions).
 if [ ! -e /etc/cosmic-gpu.disable ]; then
-    MESA_LOADER_DRIVER_OVERRIDE=crocus cosmic-comp wayland-session >$LOGD/cosmic-comp.log 2>&1 &
+    MESA_LOADER_DRIVER_OVERRIDE=crocus cosmic-comp wayland-session >${LP}cosmic-comp.log 2>&1 &
 else
-    cosmic-comp wayland-session >$LOGD/cosmic-comp.log 2>&1 &
+    cosmic-comp wayland-session >${LP}cosmic-comp.log 2>&1 &
 fi
 COMP=$!
 echo $COMP > $LOGD/cosmic-comp.pid
@@ -772,15 +778,16 @@ data = '''
 # Show the COSMIC app library. It hides on focus loss instead of exiting (and there is no D-Bus to
 # re-show it), so every call replaces the running instance: kill it by PID, start a fresh one.
 L=${XDG_RUNTIME_DIR:-/tmp}
+LP=${SP3_LOGP:-$L/}
 # Started from the bar (which runs before the comp): find the comp's Wayland socket.
 # (Orbital exports its own WAYLAND_DISPLAY=wayland-0 to its children: override it.)
-echo "sp3-launcher: inherited WAYLAND_DISPLAY='$WAYLAND_DISPLAY' XDG_RUNTIME_DIR='$XDG_RUNTIME_DIR'" >> $L/sp3-launcher.log
+echo "sp3-launcher: inherited WAYLAND_DISPLAY='$WAYLAND_DISPLAY' XDG_RUNTIME_DIR='$XDG_RUNTIME_DIR'" >> ${LP}sp3-launcher.log
 if [ -e $L/wayland-1 ]; then export WAYLAND_DISPLAY=wayland-1; fi
 if [ -f $L/sp3-launcher.pid ]; then
     kill $(cat $L/sp3-launcher.pid) 2>/dev/null
     rm -f $L/sp3-launcher.pid
 fi
-cosmic-app-library run >>$L/cosmic-app-library.log 2>&1 &
+cosmic-app-library run >>${LP}cosmic-app-library.log 2>&1 &
 echo $! > $L/sp3-launcher.pid
 wait
 '''
@@ -792,10 +799,11 @@ mode = 0o755
 data = '''
 #!/usr/bin/env bash
 L=${XDG_RUNTIME_DIR:-/tmp}
-echo "wayland-session started: WAYLAND_DISPLAY=$WAYLAND_DISPLAY" > $L/wayland-session.log
-cosmic-bg >$L/cosmic-bg.log 2>&1 &
+LP=${SP3_LOGP:-$L/}
+echo "wayland-session started: WAYLAND_DISPLAY=$WAYLAND_DISPLAY" > ${LP}wayland-session.log
+cosmic-bg >${LP}cosmic-bg.log 2>&1 &
 echo $! >> $L/session.pids
-cosmic-panel >$L/cosmic-panel.log 2>&1 &
+cosmic-panel >${LP}cosmic-panel.log 2>&1 &
 echo $! >> $L/session.pids
 # The COSMIC app library is a full-screen layer surface that recommits its whole buffer on every
 # pointer move (a full-screen readback each time): the Orbital bar is the launcher now. Ctrl+Alt+A /
