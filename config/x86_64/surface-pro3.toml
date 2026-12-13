@@ -521,6 +521,9 @@ if [ -e /etc/cosmic-gpu-noread.enable ]; then export COSMIC_GPU_NOREAD=1; fi
 # GPU readback straight into memory (default): the PBO readback froze the whole SP3 within ~1 min.
 # touch /etc/cosmic-gpu-pbo.enable only to reproduce that.
 if [ ! -e /etc/cosmic-gpu-pbo.enable ]; then export COSMIC_GPU_DIRECT=1; fi
+# #20 I/O trace (needs a libc with SP3_IOTRACE): touch /etc/cosmic-iotrace.enable, then every session process writes
+# /scheme/shm/io.<pid> (open/stat/getdents/exec/mmap/close with bytes read, abs monotonic ms + duration us).
+if [ -e /etc/cosmic-iotrace.enable ]; then export SP3_IOTRACE=/scheme/shm/io; fi
 # Key/shortcut logging in the comp log: touch /etc/cosmic-keylog.enable
 if [ -e /etc/cosmic-keylog.enable ]; then export COSMIC_KEYLOG=1; fi
 # #20 timing: touch /etc/cosmic-egl-debug.enable for Mesa/EGL driver-load logging in the comp/panel logs
