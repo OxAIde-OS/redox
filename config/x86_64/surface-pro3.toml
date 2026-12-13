@@ -860,6 +860,49 @@ for f in /usr/lib/libLLVM.so.21.1 /usr/lib/dri/crocus_dri.so /usr/lib/libEGL.so.
 done
 '''
 
+# Try-boot of libc.so (#20): install a new libc as /usr/lib/libc.so.try. The static initfs (libc-try, before any
+# root-fs program runs) swaps it in for ONE boot (old libc -> libc.so.prev, marker libc.so.trying). This service
+# deletes the marker once the system proved usable (sshd answers with its banner), which keeps the new libc.
+# If the marker is still there at the next boot, the initfs puts libc.so.prev back (bad one -> libc.so.bad).
+[[files]]
+path = "/usr/lib/init.d/94_libc_good.service"
+data = """
+[unit]
+description = "Mark a try-booted libc.so good"
+
+[service]
+cmd = "/usr/bin/sp3-libc-good"
+type = "oneshot_async"
+"""
+
+[[files]]
+path = "/usr/bin/sp3-libc-good"
+mode = 0o755
+data = '''
+#!/usr/bin/env bash
+[ -e /usr/lib/libc.so.trying ] || exit 0
+D=60
+[ -e /etc/sp3-libc-good.delay ] && read D < /etc/sp3-libc-good.delay
+sleep $D
+sp3_banner() {
+    local line=""
+    exec 3<>/scheme/tcp/127.0.0.1:22 2>/dev/null || return 1
+    read -t 5 -u 3 line
+    exec 3<&- 2>/dev/null
+    case "$line" in SSH-*) return 0 ;; *) return 1 ;; esac
+}
+i=0
+while [ $i -lt 6 ]; do
+    if sp3_banner; then
+        rm -f /usr/lib/libc.so.trying
+        echo "sp3-libc-good: new libc.so marked good" >> /var/log/boot-promote.log 2>/dev/null
+        exit 0
+    fi
+    i=$((i+1)); sleep 10
+done
+echo "sp3-libc-good: ssh banner check failed, libc.so.trying stays (rollback at the next boot)" >> /var/log/boot-promote.log 2>/dev/null
+'''
+
 [[files]]
 path = "/usr/lib/init.d/95_boot_promote.service"
 data = """

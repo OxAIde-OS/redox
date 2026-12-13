@@ -1,0 +1,90 @@
+# Test image for the libc.so try-boot rollback (old-tracker#20). Boot sequence, state in /var/lib/ltest.stage:
+#  stage 0: stage a good libc.so.try (a copy of the current one), power off
+#  stage 1: (booted the try, marked good after 15 s) check, stage a BROKEN libc.so.try (truncated), power off
+#  stage 2: the broken try boots (nothing works), next boot rolls back; report
+include = ["qemu-sshd.toml"]
+
+[[files]]
+path = "/etc/sp3-libc-good.delay"
+data = "15\n"
+
+[[files]]
+path = "/usr/lib/init.d/94_libc_good.service"
+data = """
+[unit]
+description = "Mark a try-booted libc.so good"
+
+[service]
+cmd = "/usr/bin/sp3-libc-good"
+type = "oneshot_async"
+"""
+
+[[files]]
+path = "/usr/bin/sp3-libc-good"
+mode = 0o755
+data = '''
+#!/usr/bin/env bash
+[ -e /usr/lib/libc.so.trying ] || exit 0
+D=60
+[ -e /etc/sp3-libc-good.delay ] && read D < /etc/sp3-libc-good.delay
+sleep $D
+sp3_banner() {
+    local line=""
+    exec 3<>/scheme/tcp/127.0.0.1:22 2>/dev/null || return 1
+    read -t 5 -u 3 line
+    exec 3<&- 2>/dev/null
+    case "$line" in SSH-*) return 0 ;; *) return 1 ;; esac
+}
+i=0
+while [ $i -lt 6 ]; do
+    if sp3_banner; then
+        rm -f /usr/lib/libc.so.trying
+        echo "sp3-libc-good: new libc.so marked good" >> /var/log/boot-promote.log 2>/dev/null
+        exit 0
+    fi
+    i=$((i+1)); sleep 10
+done
+echo "sp3-libc-good: ssh banner check failed, libc.so.trying stays (rollback at the next boot)" >> /var/log/boot-promote.log 2>/dev/null
+'''
+
+[[files]]
+path = "/usr/lib/init.d/98_ltest.service"
+data = '''
+[unit]
+description = "libc try test"
+
+[service]
+cmd = "/usr/bin/ltest"
+type = "oneshot_async"
+'''
+
+[[files]]
+path = "/usr/bin/ltest"
+mode = 0o755
+data = '''
+#!/usr/bin/env bash
+mkdir -p /var/lib
+st=0
+[ -e /var/lib/ltest.stage ] && read st < /var/lib/ltest.stage
+echo "LTEST stage $st: libc md5 $(md5sum /usr/lib/libc.so 2>&1 | head -c 40) trying=$([ -e /usr/lib/libc.so.trying ] && echo yes || echo no) prev=$([ -e /usr/lib/libc.so.prev ] && echo yes || echo no) bad=$([ -e /usr/lib/libc.so.bad ] && echo yes || echo no)"
+case $st in
+0)
+    cp /usr/lib/libc.so /usr/lib/libc.so.try.new && mv /usr/lib/libc.so.try.new /usr/lib/libc.so.try
+    echo 1 > /var/lib/ltest.stage
+    echo "LTEST staged good try, powering off"; sleep 5; shutdown
+    ;;
+1)
+    sleep 50
+    echo "LTEST stage1 check: trying=$([ -e /usr/lib/libc.so.trying ] && echo yes || echo no) prev=$([ -e /usr/lib/libc.so.prev ] && echo yes || echo no) try=$([ -e /usr/lib/libc.so.try ] && echo yes || echo no)"
+    cat /var/log/boot-promote.log
+    head -c 600000 /usr/lib/libc.so > /usr/lib/libc.so.try.new && mv /usr/lib/libc.so.try.new /usr/lib/libc.so.try
+    echo 2 > /var/lib/ltest.stage
+    echo "LTEST staged BROKEN try, powering off"; sleep 5; shutdown
+    ;;
+2)
+    sleep 3
+    cat /var/log/boot-promote.log
+    echo "LTEST done"
+    ;;
+esac
+'''
