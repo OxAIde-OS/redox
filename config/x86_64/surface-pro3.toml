@@ -922,6 +922,46 @@ for T in "$ROOT"/*; do
 done
 '''
 
+# #20: every winit/sctk-adwaita window runs `fc-match -f %{file} <font>` (0.3-0.5 s, parses 88 fontconfig files) at
+# startup, twice per process, and the dock waits for the applets that do it. First boot: the real fc-match becomes
+# fc-match.real and a cached wrapper takes its place (first answer per pattern is real, then a file read).
+# touch /etc/sp3-fc-cache.disable to skip; rm /var/cache/sp3-fcmatch/* after a font change.
+[[files]]
+path = "/usr/lib/init.d/92_fc_cache.service"
+data = """
+[unit]
+description = "Cache fc-match answers"
+
+[service]
+cmd = "/usr/bin/sp3-fc-cache"
+type = "oneshot_async"
+"""
+
+[[files]]
+path = "/usr/bin/sp3-fc-cache"
+mode = 0o755
+data = '''
+#!/usr/bin/env bash
+[ -e /etc/sp3-fc-cache.disable ] && exit 0
+[ -e /usr/bin/fc-match ] || exit 0
+read -r -n 2 head < /usr/bin/fc-match
+[ "$head" = "#!" ] && exit 0
+mv /usr/bin/fc-match /usr/bin/fc-match.real || exit 1
+cat > /usr/bin/fc-match.new <<'EOS'
+#!/usr/bin/env bash
+key="$*"; key=${key//[^A-Za-z0-9._:%-]/_}
+C=/var/cache/sp3-fcmatch; f=$C/$key
+if [ -f "$f" ]; then read -r l < "$f"; printf '%s' "$l"; exit 0; fi
+out=$(/usr/bin/fc-match.real "$@")
+rc=$?
+if [ $rc = 0 ] && [ -n "$out" ]; then mkdir -p $C; printf '%s' "$out" > "$f"; fi
+printf '%s' "$out"
+exit $rc
+EOS
+chmod 755 /usr/bin/fc-match.new
+mv /usr/bin/fc-match.new /usr/bin/fc-match
+'''
+
 # Try-boot of libc.so (#20): install a new libc as /usr/lib/libc.so.try. The static initfs (libc-try, before any
 # root-fs program runs) swaps it in for ONE boot (old libc -> libc.so.prev, marker libc.so.trying). This service
 # deletes the marker once the system proved usable (sshd answers with its banner), which keeps the new libc.
