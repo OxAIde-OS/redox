@@ -58,4 +58,86 @@ int main(int argc, char **argv) {
 CEOF
 mkdir -p "${COOKBOOK_STAGE}/usr/bin"
 ${GNU_TARGET}-gcc -O1 -o "${COOKBOOK_STAGE}/usr/bin/forkstress" forkstress.c -lpthread
+cat > dnstest.c <<'CEOF'
+// DNS step tester (old-tracker#36 job 3): replays relibc's lookup_host_uncached with libc calls and prints the
+// errno of every step, then calls getaddrinfo. usage: dnstest [-n N] [name] [dns-ip]
+// -n N: loop N raw lookups (own socket each, like relibc) and N getaddrinfo calls; prints the first failing step with
+// errno and the failure counts (to find a leak of sockets/ports/handles).
+#include <arpa/inet.h>
+#include <errno.h>
+#include <netdb.h>
+#include <netinet/in.h>
+#include <stdio.h>
+#include <stdlib.h>
+#include <string.h>
+#include <sys/socket.h>
+#include <sys/time.h>
+#include <time.h>
+#include <unistd.h>
+
+static long us(void) { struct timespec t; clock_gettime(CLOCK_MONOTONIC, &t); return t.tv_sec * 1000000L + t.tv_nsec / 1000; }
+static int verbose = 1;
+static int failed_step;
+static const char *failed_name;
+static int failed_errno;
+#define STEP(what, expr) do { long t0 = us(); errno = 0; long r = (long)(expr); int e = errno; \
+    if (verbose) { printf("%-10s r=%ld errno=%d (%s) %ld us\n", what, r, e, strerror(e), us() - t0); fflush(stdout); } \
+    if (r < 0 && !failed_step) { failed_step = 1; failed_name = what; failed_errno = e; } } while (0)
+
+static int raw_lookup(const char *name, const char *dns) {
+    unsigned char q[512]; int n = 0;
+    q[n++] = 0x12; q[n++] = 0x34; q[n++] = 1; q[n++] = 0; q[n++] = 0; q[n++] = 1; for (int i = 0; i < 6; i++) q[n++] = 0;
+    const char *p = name;
+    while (*p) { const char *d = strchr(p, '.'); int l = d ? (int)(d - p) : (int)strlen(p); q[n++] = l; memcpy(q + n, p, l); n += l; p += l; if (*p == '.') p++; }
+    q[n++] = 0; q[n++] = 0; q[n++] = 1; q[n++] = 0; q[n++] = 1;
+    struct sockaddr_in dest; memset(&dest, 0, sizeof dest);
+    dest.sin_family = AF_INET; dest.sin_port = htons(53); inet_pton(AF_INET, dns, &dest.sin_addr);
+    failed_step = 0;
+    int s = -1; STEP("socket", s = socket(AF_INET, SOCK_DGRAM, IPPROTO_UDP));
+    if (s < 0) return -1;
+    STEP("connect", connect(s, (struct sockaddr *)&dest, sizeof dest));
+    struct timeval tv = {7, 0};
+    STEP("rcvtimeo", setsockopt(s, SOL_SOCKET, SO_RCVTIMEO, &tv, sizeof tv));
+    STEP("sendto", sendto(s, q, n, 0, NULL, 0));
+    static unsigned char buf[65536];
+    STEP("recvfrom", recvfrom(s, buf, sizeof buf, 0, NULL, NULL));
+    close(s);
+    return failed_step ? -1 : 0;
+}
+
+int main(int argc, char **argv) {
+    int loops = 0, ai = 1;
+    if (argc > 2 && !strcmp(argv[1], "-n")) { loops = atoi(argv[2]); ai = 3; }
+    const char *name = argc > ai ? argv[ai] : "servo.org";
+    char dns[64] = "9.9.9.9";
+    if (argc > ai + 1) strncpy(dns, argv[ai + 1], 63);
+    else { FILE *f = fopen("/etc/net/dns", "r"); if (f) { if (fgets(dns, sizeof dns, f)) dns[strcspn(dns, "\r\n")] = 0; fclose(f); } }
+    printf("name %s dns [%s] loops %d\n", name, dns, loops);
+    if (loops > 0) {
+        verbose = 0;
+        int raw_fail = 0, gai_fail = 0; long t_start = us();
+        for (int i = 1; i <= loops; i++) {
+            if (raw_lookup(name, dns) < 0) {
+                if (!raw_fail++) printf("FIRST raw failure at #%d: step %s errno %d (%s)\n", i, failed_name, failed_errno, strerror(failed_errno));
+            }
+            struct addrinfo hints, *res = NULL; memset(&hints, 0, sizeof hints); hints.ai_family = AF_INET; hints.ai_socktype = SOCK_STREAM;
+            int rc = getaddrinfo(name, "80", &hints, &res);
+            if (rc) { if (!gai_fail++) printf("FIRST getaddrinfo failure at #%d: rc=%d (%s) errno=%d\n", i, rc, gai_strerror(rc), errno); }
+            else freeaddrinfo(res);
+            if (i % 100 == 0) { printf("#%d raw_fail=%d gai_fail=%d %ld s\n", i, raw_fail, gai_fail, (us() - t_start) / 1000000); fflush(stdout); }
+        }
+        printf("DONE loops=%d raw_fail=%d gai_fail=%d\n", loops, raw_fail, gai_fail);
+        return raw_fail || gai_fail;
+    }
+    raw_lookup(name, dns);
+    struct addrinfo hints; memset(&hints, 0, sizeof hints); hints.ai_family = AF_INET; hints.ai_socktype = SOCK_STREAM;
+    struct addrinfo *res = NULL;
+    long t0 = us(); int rc = getaddrinfo(name, "80", &hints, &res);
+    printf("getaddrinfo rc=%d (%s) %ld us", rc, gai_strerror(rc), us() - t0);
+    if (rc == 0 && res) { char a[64]; inet_ntop(AF_INET, &((struct sockaddr_in *)res->ai_addr)->sin_addr, a, sizeof a); printf(" -> %s", a); }
+    printf("\n");
+    return rc != 0;
+}
+CEOF
+${GNU_TARGET}-gcc -O1 -o "${COOKBOOK_STAGE}/usr/bin/dnstest" dnstest.c
 '''
