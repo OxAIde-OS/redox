@@ -1,0 +1,12 @@
+# TEST-only image for the A/B watchdog-fallback acceptance test: same as ls1046a, but the confirm step never reports
+# healthy (so imxwdt stops petting and WDOG1 resets the board back into U-Boot, which falls back to GOOD).
+include = ["ls1046a.toml"]
+
+[[files]]
+path = "/usr/bin/ls1046a-ab-confirm"
+mode = 0o755
+data = """
+#!/usr/bin/bash
+echo "ab-confirm: deliberately broken test image; never confirming"
+sleep 3600
+"""
