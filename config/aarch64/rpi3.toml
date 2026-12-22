@@ -1,0 +1,144 @@
+# Raspberry Pi 3 Model B (BCM2837, 4x Cortex-A53), bring-up level.
+# M0: serial console + root filesystem on the SD card (BCM2835 Arasan "emmc" via sdhcid; config.txt needs dtoverlay=mmc).
+# Boot chain: Pi firmware -> U-Boot (rpi_arm64, selected by config.txt [gpio17=1]) -> EFI/BOOT/BOOTAA64.EFI (our
+# bootloader; U-Boot's EFI passes the firmware DTB as a configuration table) -> kernel. Console: PL011 on GPIO 14/15
+# (config.txt dtoverlay=disable-bt moves the PL011 there), 115200. USB: DWC2 OTG (dwc2d) -> LAN9514 hub + Ethernet (smscd).
+# The card is the Pi 3's Linux card: only p3 (RedoxFS) and one EFI file are written (tools/arm/rpi3-cycle.sh).
+#
+#   CONFIG_NAME=rpi3 make all; tools/arm/rpi3-cycle.sh
+
+include = ["../minimal.toml"]
+
+[general]
+filesystem_size = 512
+# Holds the UEFI firmware and the Pi's boot files as well.
+efi_partition_size = 16
+
+[packages]
+base = "local"
+# Default kernel. preempt_wake is opt-in: kernel = "ignore" + kernel-pw = "source" (recipes/core/kernel-pw)
+# gives +80% push on the Pi, but wedges after 10-25 min.
+kernel = "source"
+bootloader = "source"
+relibc = "source"
+# Root's shell: bash, not the prebuilt ion (see ultra96v2.toml).
+bash = {}
+# SSH (key only) over the onboard LAN9514 Ethernet (dwc2d + smscd)
+openssh = "source"
+
+[users.root]
+password = "password"
+uid = 0
+gid = 0
+shell = "/usr/bin/bash"
+
+# ---- SSH: same setup as config/x86_64/surface-pro3.toml ----
+[[files]]
+path = "/etc/ssh/sshd_config"
+postinstall = true
+data = """
+Port 22
+# IPv6 is not working on Redox yet
+AddressFamily inet
+HostKey /etc/ssh/ssh_host_ed25519_key
+HostKey /etc/ssh/ssh_host_ecdsa_key
+HostKey /etc/ssh/ssh_host_rsa_key
+# Root by key only, for driver bring-up (probing needs root).
+PermitRootLogin prohibit-password
+PubkeyAuthentication yes
+AuthorizedKeysFile .ssh/authorized_keys
+PasswordAuthentication no
+KbdInteractiveAuthentication no
+PermitEmptyPasswords no
+Subsystem sftp /usr/libexec/sftp-server
+# Drop unauthenticated connections after 60 s. relibc has no setitimer(),
+# so the openssh recipe patch emulates the timer with alarm().
+LoginGraceTime 60
+"""
+
+# OpenSSH privilege separation user and chroot directory.
+# Fixed uid below 1000 so `user` keeps uid 1000. Its home must NOT be
+# /var/empty: the installer creates users after files and chowns each home
+# to its user, but sshd requires /var/empty to be root-owned.
+[users.sshd]
+password = ""
+uid = 74
+gid = 74
+home = "/var/lib/sshd"
+shell = "/usr/bin/false"
+
+[[files]]
+path = "/var/empty"
+data = ""
+directory = true
+mode = 0o755
+postinstall = true
+uid = 0
+gid = 0
+
+[[files]]
+path = "/home/user/.ssh"
+data = ""
+directory = true
+mode = 0o700
+postinstall = true
+uid = 1000
+gid = 1000
+
+[[files]]
+path = "/home/user/.ssh/authorized_keys"
+data = """
+ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAII8f4jy4Hydb82aU7oVQ73A5aCZ0FO5P6J65VjXe7r5e user@bazzite
+"""
+mode = 0o600
+postinstall = true
+uid = 1000
+gid = 1000
+
+# Generate any missing host keys on first boot, then run sshd.
+[[files]]
+path = "/usr/lib/init.d/20_ssh-keygen.service"
+data = """
+[unit]
+description = "Generate SSH host keys"
+
+[service]
+cmd = "ssh-keygen"
+args = ["-A"]
+type = "oneshot"
+"""
+
+[[files]]
+path = "/usr/lib/init.d/20_sshd.service"
+data = """
+[unit]
+description = "OpenSSH server"
+requires_weak = [
+    "10_net.target",
+    "20_ssh-keygen.service",
+]
+
+[service]
+cmd = "/usr/bin/sshd"
+args = ["-D", "-e"]
+type = "oneshot_async"
+"""
+
+[[files]]
+path = "/home/root/.ssh"
+data = ""
+directory = true
+mode = 0o700
+postinstall = true
+uid = 0
+gid = 0
+
+[[files]]
+path = "/home/root/.ssh/authorized_keys"
+data = """
+ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAII8f4jy4Hydb82aU7oVQ73A5aCZ0FO5P6J65VjXe7r5e user@bazzite
+"""
+mode = 0o600
+postinstall = true
+uid = 0
+gid = 0
