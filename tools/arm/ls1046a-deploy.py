@@ -8,6 +8,7 @@ verifies them on the microSD card (`mmc 0`), and boots via `distro_bootcmd`.
 """
 
 import argparse
+import glob
 import os
 import socket
 import struct
@@ -191,11 +192,20 @@ def run_uboot(ser: serial.Serial, cmd: str, timeout: float = 120.0) -> str:
     return txt
 
 
+def default_console() -> str:
+    """Console port: $LS1046A_CONSOLE, else the board's MCU-Link VCOM (UART interface), else /dev/ttyUSB0."""
+    env = os.environ.get("LS1046A_CONSOLE")
+    if env:
+        return env
+    found = sorted(glob.glob("/dev/serial/by-id/usb-NXP_Semiconductors_MCU-LINK*-if02"))
+    return found[0] if found else "/dev/ttyUSB0"
+
+
 def main() -> int:
     ap = argparse.ArgumentParser(description="Deploy & boot Redox on NXP FRWY-LS1046A")
     ap.add_argument(
         "--port",
-        default=os.environ.get("LS1046A_CONSOLE", "/dev/ttyUSB0"),
+        default=default_console(),
     )
     ap.add_argument("--baud", type=int, default=115200)
     ap.add_argument("--host-ip", default=os.environ.get("LS1046A_TFTP_HOST_IP", "192.0.2.10"))

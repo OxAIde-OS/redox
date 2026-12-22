@@ -15,6 +15,7 @@ configures the U-Boot hush A/B boot variables (with WDOG1 128s on TEST_TRY).
 """
 
 import argparse
+import glob
 import hashlib
 import os
 import socket
@@ -28,7 +29,16 @@ import zlib
 
 import serial  # noqa: E402
 
-DEFAULT_PORT = os.environ.get("LS1046A_CONSOLE", "/dev/ttyUSB0")
+def default_console() -> str:
+    """Console port: $LS1046A_CONSOLE, else the board's MCU-Link VCOM (UART interface), else /dev/ttyUSB0."""
+    env = os.environ.get("LS1046A_CONSOLE")
+    if env:
+        return env
+    found = sorted(glob.glob("/dev/serial/by-id/usb-NXP_Semiconductors_MCU-LINK*-if02"))
+    return found[0] if found else "/dev/ttyUSB0"
+
+
+DEFAULT_PORT = default_console()
 WORKDIR = os.environ.get("LS1046A_WORKDIR", os.path.expanduser("~/ls1046a"))
 BACKUP_MBR = os.path.join(WORKDIR, "mbr-backup-before-ab.bin")
 DEFAULT_EFI = os.path.join(WORKDIR, "serve/bootloader-ab-ls1046a.efi")
