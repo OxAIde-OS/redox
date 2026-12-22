@@ -1,0 +1,223 @@
+# NXP FRWY-LS1046A (4x Cortex-A72, 3.9 GiB DDR4 ECC, GIC-400, 8250 DUART).
+# Bring-up levels:
+# - M1/M2: serial shell via live RAM image and persistent root on SD (eSDHC).
+# - D1/D2: DPAA1 / FMan Ethernet (dpaad, fm1-mac5 QSGMII, DHCP, SSH).
+# Deployment: docs/ARM-LS1046A.md.
+#
+# Use flock and switch shared checkouts inside one atomic command; see docs/ARM-LS1046A.md.
+
+include = ["../minimal.toml"]
+
+[general]
+filesystem_size = 256
+
+[packages]
+base = "local"
+kernel = "source"
+bootloader = "source"
+relibc = "source"
+# Root's shell: bash links libc.so dynamically (ion prebuilt lacks AT_REDOX_FILETABLE_FD).
+bash = {}
+openssh = "source"
+# redoxfs-mkfs / redoxfs on the board: the DATA partition is formatted and mounted from Redox.
+redoxfs = {}
+
+[users.root]
+password = "password"
+uid = 0
+gid = 0
+shell = "/usr/bin/bash"
+
+[users.sshd]
+password = ""
+uid = 74
+gid = 74
+home = "/var/lib/sshd"
+shell = "/usr/bin/false"
+
+[[files]]
+path = "/etc/ssh/sshd_config"
+postinstall = true
+data = """
+Port 22
+AddressFamily inet
+HostKey /etc/ssh/ssh_host_ed25519_key
+HostKey /etc/ssh/ssh_host_ecdsa_key
+HostKey /etc/ssh/ssh_host_rsa_key
+PermitRootLogin prohibit-password
+PubkeyAuthentication yes
+AuthorizedKeysFile .ssh/authorized_keys
+PasswordAuthentication no
+KbdInteractiveAuthentication no
+PermitEmptyPasswords no
+Subsystem sftp /usr/libexec/sftp-server
+LoginGraceTime 60
+"""
+
+[[files]]
+path = "/var/empty"
+data = ""
+directory = true
+mode = 0o755
+postinstall = true
+uid = 0
+gid = 0
+
+[[files]]
+path = "/home/user/.ssh"
+data = ""
+directory = true
+mode = 0o700
+postinstall = true
+uid = 1000
+gid = 1000
+
+[[files]]
+path = "/home/user/.ssh/authorized_keys"
+data = """
+ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAII8f4jy4Hydb82aU7oVQ73A5aCZ0FO5P6J65VjXe7r5e user@bazzite
+"""
+mode = 0o600
+postinstall = true
+uid = 1000
+gid = 1000
+
+[[files]]
+path = "/home/root/.ssh"
+data = ""
+directory = true
+mode = 0o700
+postinstall = true
+uid = 0
+gid = 0
+
+[[files]]
+path = "/home/root/.ssh/authorized_keys"
+data = """
+ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAII8f4jy4Hydb82aU7oVQ73A5aCZ0FO5P6J65VjXe7r5e user@bazzite
+"""
+mode = 0o600
+postinstall = true
+uid = 0
+gid = 0
+
+[[files]]
+path = "/usr/lib/init.d/20_ssh-keygen.service"
+data = """
+[unit]
+description = "Generate SSH host keys"
+
+[service]
+cmd = "ssh-keygen"
+args = ["-A"]
+type = "oneshot"
+"""
+
+[[files]]
+path = "/usr/lib/init.d/20_sshd.service"
+data = """
+[unit]
+description = "OpenSSH server"
+requires_weak = [
+    "10_net.target",
+    "20_ssh-keygen.service",
+]
+
+[service]
+cmd = "/usr/bin/sshd"
+args = ["-D", "-e"]
+type = "oneshot_async"
+"""
+
+[[files]]
+path = "/usr/bin/ls1046a-ab-confirm"
+mode = 0o755
+data = """
+#!/usr/bin/bash
+# Confirm an A/B TEST boot once eth0 has an IPv4 address and sshd is running.
+# Writes RAB120 (TEST_OK) to the bootstate record: the data sector of the ESP file EFI/redox/bootstate,
+# addressed through the raw ESP device (0p0) at sector BS_SEEK (see tools/arm/ls1046a-relayout.py), and
+# creates /tmp/ab-healthy so imxwdt continues petting WDOG1 indefinitely.
+BOOTSTATE="/scheme/disk.sdhci-1560000/0p0"
+BS_SEEK=8946
+IP_FILE="/scheme/netcfg/ifaces/eth0/addr/list"
+HEALTHY_FLAG="/tmp/ab-healthy"
+
+ok=0
+for _ in $(seq 1 60); do
+    ip=""
+    if [ -r "$IP_FILE" ]; then
+        ip=$(grep -oE '[0-9]+\\.[0-9]+\\.[0-9]+\\.[0-9]+' "$IP_FILE" | head -n 1 || true)
+    fi
+    if [ -n "$ip" ] && ps 2>/dev/null | grep -q '/usr/bin/sshd'; then
+        ok=1
+        break
+    fi
+    sleep 1
+done
+
+if [ "$ok" != "1" ]; then
+    echo "ab-confirm: unhealthy (missing eth0 IPv4 or sshd after 60s)"
+    exit 1
+fi
+
+if [ -e "$BOOTSTATE" ]; then
+    cur=$(dd if="$BOOTSTATE" bs=512 skip=$BS_SEEK count=1 2>/dev/null | head -c 7 || true)
+    if [[ "$cur" == RAB11* ]]; then
+        printf 'RAB120\\n' | dd of="$BOOTSTATE" bs=512 seek=$BS_SEEK count=1 conv=sync,notrunc 2>/dev/null || true
+        echo "ab-confirm: promoted bootstate RAB11* -> RAB120 (TEST_OK)"
+    else
+        echo "ab-confirm: bootstate unchanged ($cur)"
+    fi
+fi
+
+echo "healthy eth0=$ip" > "$HEALTHY_FLAG"
+echo "ab-confirm: healthy (eth0=$ip, sshd running)"
+"""
+
+[[files]]
+path = "/usr/lib/init.d/90_ab-confirm.service"
+data = """
+[unit]
+description = "Confirm LS1046A A/B TEST boot health"
+requires_weak = [
+    "10_net.target",
+    "20_sshd.service",
+]
+
+[service]
+cmd = "/usr/bin/ls1046a-ab-confirm"
+type = "oneshot_async"
+"""
+
+[[files]]
+path = "/usr/bin/ls1046a-data-mount"
+mode = 0o755
+data = """
+#!/usr/bin/bash
+# Mount the DATA partition (MBR p4, /scheme/disk.sdhci-1560000/0p3) as scheme `data` (/data -> /scheme/data).
+# Never fails the boot: a missing or unreadable DATA partition only logs a message.
+DEV="/scheme/disk.sdhci-1560000/0p3"
+if [ ! -e "$DEV" ]; then
+    echo "data-mount: no DATA partition ($DEV)"
+    exit 0
+fi
+redoxfs "$DEV" data || echo "data-mount: redoxfs failed on $DEV (DATA missing/corrupt?)"
+exit 0
+"""
+
+[[files]]
+path = "/usr/lib/init.d/15_data.service"
+data = """
+[unit]
+description = "Mount the LS1046A DATA partition"
+
+[service]
+cmd = "/usr/bin/ls1046a-data-mount"
+type = "oneshot_async"
+"""
+
+[[files]]
+path = "/data"
+data = "/scheme/data"
+symlink = true
