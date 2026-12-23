@@ -105,6 +105,27 @@ int main(int argc, char **argv) {
     g = wait_for(ep, 0x4444, 3000, EPOLLIN, 0);
     res("MOD toggling interest keeps delivering EPOLLIN", r == 0 && (g & EPOLLIN), "no EPOLLIN after reregister");
 
+    // pending event purged by DEL: the event is queued in the kernel (nobody called epoll_wait yet),
+    // then the fd is unregistered; it must never be returned (tokio frees the object after DEL).
+    {
+        int pp[2]; pipe(pp);
+        int epp = epoll_create1(0);
+        struct epoll_event pe = { .events = EPOLLIN, .data.u64 = 0xDEAD };
+        epoll_ctl(epp, EPOLL_CTL_ADD, pp[0], &pe);
+        write(pp[1], "x", 1);
+        usleep(100000);
+        epoll_ctl(epp, EPOLL_CTL_DEL, pp[0], 0);
+        struct epoll_event got[4];
+        int n = epoll_wait(epp, got, 4, 500);
+        res("event queued before DEL is not returned after DEL", n == 0, "stale event returned");
+        // same fd number registered again with another token: must see only the new one
+        pe.data.u64 = 0xBEEF;
+        epoll_ctl(epp, EPOLL_CTL_ADD, pp[0], &pe);
+        n = epoll_wait(epp, got, 4, 1000);
+        res("re-ADD after DEL reports the new token", n == 1 && got[0].data.u64 == 0xBEEF, "wrong or missing event");
+        close(pp[0]); close(pp[1]); close(epp);
+    }
+
     // stale events: data written, then DEL; no event for the deleted token may ever come out
     epoll_ctl(ep, EPOLL_CTL_DEL, c, 0);
     if (a >= 0) write(a, "more", 4);
