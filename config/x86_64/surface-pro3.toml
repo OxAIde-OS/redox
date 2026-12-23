@@ -806,7 +806,8 @@ LP=${SP3_LOGP:-$L/}
 echo "wayland-session started: WAYLAND_DISPLAY=$WAYLAND_DISPLAY" > ${LP}wayland-session.log
 cosmic-bg >${LP}cosmic-bg.log 2>&1 &
 echo $! >> $L/session.pids
-cosmic-panel >${LP}cosmic-panel.log 2>&1 &
+# RUST_LOG=info: the panel log (applet spawns/exits) is what catches the intermittent missing-launcher race (#57).
+RUST_LOG=${COSMIC_PANEL_LOG:-info} cosmic-panel >${LP}cosmic-panel.log 2>&1 &
 echo $! >> $L/session.pids
 # The COSMIC app library is a full-screen layer surface that recommits its whole buffer on every
 # pointer move (a full-screen readback each time): the Orbital bar is the launcher now. Ctrl+Alt+A /
