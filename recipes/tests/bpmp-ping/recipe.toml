@@ -1,0 +1,110 @@
+[build]
+template = "custom"
+script = '''
+cat > bpmp-ping.c <<'CEOF'
+// Tegra194 BPMP IPC probe (Xavier NX): MRQ_PING, then optional MRQ_PG / MRQ_CLK / MRQ_RESET queries.
+// Protocol facts: edk2-nvidia BpmpIpc (BSD-2-Clause-Patent): IVC frames in SRAM + HSP doorbell;
+// message layouts: bpmp-abi.h (GPL-2.0 OR MIT). Physical map through /scheme/memory/physical@uc.
+#include <fcntl.h>
+#include <stdint.h>
+#include <stdio.h>
+#include <stdlib.h>
+#include <string.h>
+#include <sys/mman.h>
+#include <time.h>
+#include <unistd.h>
+
+#define HSP_TOP0   0x03c00000ULL
+#define SRAM_TX    0x4004e000ULL   // CPU -> BPMP frame
+#define SRAM_RX    0x4004f000ULL   // BPMP -> CPU frame
+#define CCPLEX_NS  17              // initiator id bit in the doorbell ENABLE register
+#define DB_BPMP    3               // doorbell index of the BPMP target
+#define DB_SIZE    0x100
+
+struct ivc {            // IVC frame, as in edk2-nvidia IVC_CHANNEL
+    volatile uint32_t write_count, state, wres[14];
+    volatile uint32_t read_count, rres[15];
+    volatile uint32_t msg, flags;
+    volatile uint8_t data[120];
+};
+
+static int fd;
+static void *map(uint64_t phys, size_t len) {
+    uint64_t base = phys & ~0xfffULL;
+    uint8_t *p = mmap(NULL, len + (phys - base), PROT_READ | PROT_WRITE, MAP_SHARED, fd, base);
+    if (p == MAP_FAILED) { perror("mmap"); exit(1); }
+    return p + (phys - base);
+}
+
+static volatile uint32_t *db;
+static struct ivc *tx, *rx;
+
+static int xfer(uint32_t mrq, const void *req, size_t rlen, void *resp, size_t plen, int32_t *err) {
+    if (rx->write_count - rx->read_count) { printf("  rx not idle (w=%u r=%u)\n", rx->write_count, rx->read_count); }
+    tx->msg = mrq; tx->flags = 1; // IVC_FLAGS_DO_ACK
+    memcpy((void *)tx->data, req, rlen);
+    tx->write_count++;
+    __sync_synchronize();
+    if (!(db[1] & (1u << CCPLEX_NS))) { printf("  doorbell not enabled for CCPLEX (ENABLE=%#x)\n", db[1]); return -1; }
+    db[0] = 1;
+    for (int i = 0; i < 2000; i++) { // 2 s
+        __sync_synchronize();
+        if (rx->write_count - rx->read_count == 1) {
+            *err = (int32_t)rx->msg;
+            memcpy(resp, (const void *)rx->data, plen);
+            rx->read_count++;
+            __sync_synchronize();
+            return 0;
+        }
+        struct timespec ts = {0, 1000000}; nanosleep(&ts, 0);
+    }
+    printf("  timeout (tx w=%u r=%u, rx w=%u r=%u)\n", tx->write_count, tx->read_count, rx->write_count, rx->read_count);
+    return -2;
+}
+
+int main(int argc, char **argv) {
+    fd = open("/scheme/memory/physical@uc", O_RDWR);
+    if (fd < 0) { perror("open physical@uc"); return 1; }
+    volatile uint32_t *hsp = map(HSP_TOP0, 0x1000);
+    uint32_t dim = hsp[0x380 / 4];
+    unsigned sm = dim & 0xf, ss = (dim >> 4) & 0xf, as = (dim >> 8) & 0xf;
+    uint64_t dbphys = HSP_TOP0 + 0x10000 + ((uint64_t)sm << 15) + ((uint64_t)ss << 16) + ((uint64_t)as << 16) + DB_BPMP * DB_SIZE;
+    printf("HSP top0 dimensioning=%#x sm=%u ss=%u as=%u -> BPMP doorbell at %#llx\n", dim, sm, ss, as, (unsigned long long)dbphys);
+    db = map(dbphys, 0x100);
+    printf("doorbell: ENABLE=%#x RAW=%#x PENDING=%#x\n", db[1], db[2], db[3]);
+    tx = map(SRAM_TX, 0x1000); rx = map(SRAM_RX, 0x1000);
+    printf("tx: w=%u r=%u state=%u | rx: w=%u r=%u state=%u\n", tx->write_count, tx->read_count, tx->state, rx->write_count, rx->read_count, rx->state);
+
+    uint32_t chal = 0x1234, reply = 0; int32_t err = 0;
+    int rc = xfer(0 /*MRQ_PING*/, &chal, 4, &reply, 4, &err);
+    printf("MRQ_PING rc=%d err=%d reply=%#x (expect %#x)\n", rc, err, reply, chal << 1);
+    if (rc) return 2;
+
+    // MRQ_PG (66) CMD_PG_GET_STATE for argv[1] (default GPU power domain 0x1b): {cmd=GET_STATE=?}
+    // Layout is checked against bpmp-abi.h before use; only the ping is guaranteed here.
+    uint32_t pg_id = argc > 1 ? strtoul(argv[1], 0, 0) : 0x1b;
+    uint32_t pgreq[3] = {2 /*CMD_PG_GET_STATE*/, pg_id, 0}, pgresp[3] = {0};
+    rc = xfer(66, pgreq, 8, pgresp, 12, &err);
+    printf("MRQ_PG get_state(%#x) rc=%d err=%d resp=%#x %#x %#x\n", pg_id, rc, err, pgresp[0], pgresp[1], pgresp[2]);
+
+    uint32_t nmreq[2] = {3 /*CMD_PG_GET_NAME*/, pg_id}; char name[64] = {0};
+    rc = xfer(66, nmreq, 8, name, 40, &err);
+    printf("MRQ_PG get_name(%#x) rc=%d err=%d name=\"%.40s\"\n", pg_id, rc, err, name);
+
+    uint32_t clk_ids[3] = {0x29, 0x2a, 0x28}; // gpu, pwr, fuse clocks of the GV11B node
+    for (int i = 0; i < 3; i++) {
+        uint32_t req = (1u << 24) | clk_ids[i]; // CMD_CLK_GET_RATE
+        int64_t rate = -1;
+        rc = xfer(22 /*MRQ_CLK*/, &req, 4, &rate, 8, &err);
+        printf("MRQ_CLK get_rate(%#x) rc=%d err=%d rate=%lld\n", clk_ids[i], rc, err, (long long)rate);
+        req = (6u << 24) | clk_ids[i]; // CMD_CLK_IS_ENABLED
+        uint32_t en = 9;
+        rc = xfer(22, &req, 4, &en, 4, &err);
+        printf("MRQ_CLK is_enabled(%#x) rc=%d err=%d state=%u\n", clk_ids[i], rc, err, en);
+    }
+    return 0;
+}
+CEOF
+mkdir -p "${COOKBOOK_STAGE}/usr/bin"
+${GNU_TARGET}-gcc -O1 -o "${COOKBOOK_STAGE}/usr/bin/bpmp-ping" bpmp-ping.c
+'''

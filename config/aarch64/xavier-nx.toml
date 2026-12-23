@@ -25,6 +25,8 @@ bash = {}
 # SMP stress tests (recipes/tests)
 forkstress = "source"
 condvar-stress = "source"
+# BPMP IPC probe (task54)
+bpmp-ping = "source"
 
 [users.root]
 password = "password"
