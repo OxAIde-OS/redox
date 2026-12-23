@@ -36,7 +36,7 @@ log() { echo "$(date +%T) $@" > /scheme/debug/no-preserve; }
 sleep 10; mkdir -p /root
 /usr/bin/epolltest 10.0.2.2 5599 2>&1 | while IFS= read -r line; do log "EP $line"; done
 /usr/bin/tokio-https-test 10.0.2.2:5443 /etc/tls-test.pem 12 2>&1 | while IFS= read -r line; do log "EP $line"; done
-timeout 60 /usr/bin/calloop-ping-test 40 burst 2>&1 | while IFS= read -r line; do log "EP CALLOOP $line"; done
+/usr/bin/calloop-ping-test 40 burst 2>&1 | while IFS= read -r line; do log "EP CALLOOP $line"; done
 log "EPOLLRUN DONE"
 '''
 
