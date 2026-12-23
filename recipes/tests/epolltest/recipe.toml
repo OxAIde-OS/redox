@@ -1,0 +1,209 @@
+[build]
+template = "custom"
+script = '''
+cat > epolltest.c <<'CEOF'
+// epoll regression test (#5): nonblocking connect + epoll, DEL / re-ADD of the same fd, MOD with new data,
+// fd reuse after close without DEL, stale events after DEL.  usage: epolltest [remote-ip remote-port]
+// Prints "T<n> <name> PASS|FAIL"; exit status = number of failures.
+#include <arpa/inet.h>
+#include <errno.h>
+#include <fcntl.h>
+#include <netinet/in.h>
+#include <poll.h>
+#include <pthread.h>
+#include <stdio.h>
+#include <stdlib.h>
+#include <string.h>
+#include <sys/epoll.h>
+#include <sys/socket.h>
+#include <unistd.h>
+
+static int fails, tn, L = -1, keep[256], nk;
+static void drain(void) { int x; while (L >= 0 && nk < 256 && (x = accept(L, 0, 0)) >= 0) keep[nk++] = x; }
+static void res(const char *name, int ok, const char *why) {
+    printf("T%d %s %s%s%s\n", ++tn, name, ok ? "PASS" : "FAIL", ok ? "" : " : ", ok ? "" : why);
+    fflush(stdout);
+    if (!ok) fails++;
+}
+static int nb(int fd) { return fcntl(fd, F_SETFL, fcntl(fd, F_GETFL) | O_NONBLOCK); }
+static int listener(struct sockaddr_in *a) {
+    int l = socket(AF_INET, SOCK_STREAM, 0);
+    memset(a, 0, sizeof *a); a->sin_family = AF_INET; a->sin_addr.s_addr = htonl(INADDR_LOOPBACK);
+    if (bind(l, (void *)a, sizeof *a) < 0) { perror("bind"); return -1; }
+    socklen_t n = sizeof *a; getsockname(l, (void *)a, &n);
+    if (listen(l, 128) < 0) { perror("listen"); return -1; }
+    return l;
+}
+// wait up to ms for an event whose data == want; returns its events or 0
+static unsigned wait_for(int ep, uint64_t want, int ms, unsigned mask, int *others) {
+    struct epoll_event ev[16]; unsigned got = 0;
+    for (int waited = 0; waited < ms; ) {
+        drain();
+        int n = epoll_wait(ep, ev, 16, 100);
+        if (n < 0 && errno != EINTR) break;
+        if (n <= 0) { waited += 100; continue; }
+        for (int i = 0; i < n; i++) {
+            if (ev[i].data.u64 == want) got |= ev[i].events & mask; else { if (others) (*others)++; printf("  other event tok=%llx ev=%x (waiting for %llx)\n", (unsigned long long)ev[i].data.u64, ev[i].events, (unsigned long long)want); }
+        }
+        if (got) return got;
+    }
+    return got;
+}
+static int soerr(int fd) { int e = -1; socklen_t l = sizeof e; getsockopt(fd, SOL_SOCKET, SO_ERROR, &e, &l); return e; }
+
+// connect a nonblocking socket to addr, registering BEFORE or AFTER connect; wait for EPOLLOUT
+static int connect_wait(int ep, struct sockaddr_in *a, int reg_first, uint64_t tok, unsigned evmask, int *fdout) {
+    int c = socket(AF_INET, SOCK_STREAM, 0); nb(c);
+    struct epoll_event e = { .events = evmask, .data.u64 = tok };
+    if (reg_first && epoll_ctl(ep, EPOLL_CTL_ADD, c, &e) < 0) { perror("ADD"); return -1; }
+    int r = connect(c, (void *)a, sizeof *a);
+    if (r < 0 && errno != EINPROGRESS) { printf("  connect: %s\n", strerror(errno)); close(c); return -2; }
+    if (!reg_first && epoll_ctl(ep, EPOLL_CTL_ADD, c, &e) < 0) { perror("ADD"); return -1; }
+    unsigned g = wait_for(ep, tok, 5000, EPOLLOUT | EPOLLERR | EPOLLHUP, 0);
+    *fdout = c;
+    if (!(g & EPOLLOUT)) return 0;
+    return soerr(c) == 0 ? 1 : -3;
+}
+
+int main(int argc, char **argv) {
+    struct sockaddr_in la; int l = listener(&la);
+    if (l < 0) return 99;
+    nb(l); L = l;
+    int ep = epoll_create1(EPOLL_CLOEXEC);
+    int c, r;
+    unsigned mio = EPOLLIN | EPOLLOUT | EPOLLRDHUP | EPOLLET;
+
+    r = connect_wait(ep, &la, 0, 0x1111, mio, &c);
+    res("loopback connect, register after connect(), mio flags", r == 1, r == 0 ? "no EPOLLOUT in 5 s" : "error");
+
+    // DEL then re-ADD of the same fd with a NEW token: new token must be delivered
+    epoll_ctl(ep, EPOLL_CTL_DEL, c, 0);
+    struct epoll_event e = { .events = EPOLLIN | EPOLLOUT | EPOLLET, .data.u64 = 0x3333 };
+    r = epoll_ctl(ep, EPOLL_CTL_ADD, c, &e);
+    unsigned g = wait_for(ep, 0x3333, 3000, EPOLLOUT, 0);
+    res("DEL then re-ADD same fd (new token) delivers EPOLLOUT", r == 0 && (g & EPOLLOUT), "no event for new token");
+
+    drain();
+    int a = -1; // server side of the T1 connection: the first (and so far only) accepted one
+    for (int i = 0; i < 250 && nk == 0; i++) { drain(); if (nk == 0) usleep(20000); }
+    if (nk > 0) a = keep[0];
+    // MOD with a different token, then peer data must arrive under the NEW token
+    e.data.u64 = 0x4444; e.events = EPOLLOUT | EPOLLIN;
+    r = epoll_ctl(ep, EPOLL_CTL_MOD, c, &e);
+    { ssize_t w = a >= 0 ? write(a, "hello", 5) : -2; printf("  T3 dbg: peer fd %d write=%zd c=%d mod=%d\n", a, w, c, r); }
+    g = wait_for(ep, 0x4444, 3000, EPOLLIN, 0);
+    if (!(g & EPOLLIN)) { char b[8]; ssize_t n = read(c, b, sizeof b); printf("  T3 dbg: direct read -> %zd errno %d\n", n, errno); }
+    res("MOD with new token: EPOLLIN arrives under the new token", r == 0 && (g & EPOLLIN), "no event for new token");
+
+    // reregister toggling (mio reregister) then more data
+    { char b[16]; read(c, b, sizeof b); }
+    e.data.u64 = 0x4444; e.events = EPOLLIN | EPOLLET;
+    epoll_ctl(ep, EPOLL_CTL_MOD, c, &e);
+    e.events = EPOLLIN | EPOLLOUT | EPOLLET;
+    r = epoll_ctl(ep, EPOLL_CTL_MOD, c, &e);
+    if (a >= 0) write(a, "world", 5);
+    g = wait_for(ep, 0x4444, 3000, EPOLLIN, 0);
+    res("MOD toggling interest keeps delivering EPOLLIN", r == 0 && (g & EPOLLIN), "no EPOLLIN after reregister");
+
+    // stale events: data written, then DEL; no event for the deleted token may ever come out
+    epoll_ctl(ep, EPOLL_CTL_DEL, c, 0);
+    if (a >= 0) write(a, "more", 4);
+    usleep(200000);
+    int others = 0; g = wait_for(ep, 0x4444, 500, EPOLLIN | EPOLLOUT | EPOLLHUP | EPOLLERR, &others);
+    res("no event for a DELeted registration", g == 0, "got a stale event");
+
+    // fd reuse: close without DEL, the same fd number comes back for a new socket with a new token
+    int old = c; close(c); if (a >= 0) close(a);
+    r = connect_wait(ep, &la, 0, 0x5555, mio, &c);
+    res("fd reuse after close (no DEL) delivers EPOLLOUT", r == 1, r == 0 ? "no EPOLLOUT in 5 s" : "error");
+    printf("  (old fd %d, new fd %d)\n", old, c);
+
+    // fd reuse with DEL first (tokio/mio pattern), different token each time, 20 rounds
+    int bad = 0;
+    for (int i = 0; i < 20; i++) {
+        epoll_ctl(ep, EPOLL_CTL_DEL, c, 0); close(c);
+        r = connect_wait(ep, &la, 0, 0x6000 + i, mio, &c);
+        if (r != 1) bad++;
+    }
+    res("20x DEL+close+new socket connect", bad == 0, "some connects never became writable");
+
+    // many sockets at once on one epoll
+    int fds[16]; bad = 0;
+    struct sockaddr_in *tgt = &la; struct sockaddr_in ra16;
+    if (argc > 2) { memset(&ra16, 0, sizeof ra16); ra16.sin_family = AF_INET; ra16.sin_port = htons(atoi(argv[2])); inet_pton(AF_INET, argv[1], &ra16.sin_addr); tgt = &ra16; }
+    for (int i = 0; i < 16; i++) {
+        fds[i] = socket(AF_INET, SOCK_STREAM, 0); nb(fds[i]);
+        struct epoll_event ee = { .events = mio, .data.u64 = 0x7000 + i };
+        connect(fds[i], (void *)tgt, sizeof *tgt);
+        epoll_ctl(ep, EPOLL_CTL_ADD, fds[i], &ee);
+    }
+    {
+        int seen[16] = {0}, nseen = 0;
+        for (int t = 0; t < 100 && nseen < 16; t++) {
+            struct epoll_event ev[16]; int n = epoll_wait(ep, ev, 16, 100);
+            for (int i = 0; i < n; i++) {
+                int k = (int)(ev[i].data.u64 - 0x7000);
+                if (k >= 0 && k < 16 && (ev[i].events & EPOLLOUT) && !seen[k]) { seen[k] = 1; nseen++; }
+            }
+        }
+        bad = 16 - nseen;
+    }
+    res("16 parallel connects (remote if given) all writable", bad == 0, "some never became writable");
+    for (int i = 0; i < 16; i++) { epoll_ctl(ep, EPOLL_CTL_DEL, fds[i], 0); close(fds[i]); }
+
+    // second epoll fd; closing the first and reusing its number must not inherit registrations
+    int ep2 = epoll_create1(0);
+    close(ep);
+    int ep3 = epoll_create1(0);
+    r = connect_wait(ep3, &la, 0, 0x8888, mio, &c);
+    res("new epoll fd (maybe reused number) works", r == 1, "no EPOLLOUT");
+    (void)ep2;
+
+    // epoll queue made by poll(): a plain poll() on a connecting socket still works
+    // (poll uses its own queue; make sure the filter does not touch it)
+    {
+        int s = socket(AF_INET, SOCK_STREAM, 0); nb(s);
+        connect(s, (void *)&la, sizeof la);
+        struct pollfd p = { s, POLLOUT, 0 };
+        int n = poll(&p, 1, 5000);
+        res("poll(POLLOUT) on connecting socket", n == 1 && (p.revents & POLLOUT), "poll did not report writable");
+        close(s);
+    }
+
+    // mio/tokio pattern: Registry::try_clone dup()s the epoll fd; the waker is registered through the
+    // original, sockets through the dup, and epoll_wait uses the original. (This broke the first filter.)
+    {
+        int epo = epoll_create1(0), epd = dup(epo), wp[2];
+        pipe(wp); nb(wp[0]);
+        struct epoll_event we = { .events = EPOLLIN | EPOLLET, .data.u64 = 0xAAAA };
+        epoll_ctl(epo, EPOLL_CTL_ADD, wp[0], &we);
+        struct sockaddr_in *t2 = &la; struct sockaddr_in rb;
+        if (argc > 2) { memset(&rb, 0, sizeof rb); rb.sin_family = AF_INET; rb.sin_port = htons(atoi(argv[2])); inet_pton(AF_INET, argv[1], &rb.sin_addr); t2 = &rb; }
+        int cs = socket(AF_INET, SOCK_STREAM, 0); nb(cs);
+        connect(cs, (void *)t2, sizeof *t2);
+        struct epoll_event se = { .events = mio, .data.u64 = 0xBBBB };
+        epoll_ctl(epd, EPOLL_CTL_ADD, cs, &se);
+        unsigned g2 = wait_for(epo, 0xBBBB, 5000, EPOLLOUT, 0);
+        res("dup'd epoll fd: socket registered via dup, waited on original", g2 & EPOLLOUT, "connect-complete event dropped");
+        write(wp[1], "x", 1);
+        g2 = wait_for(epo, 0xAAAA, 3000, EPOLLIN, 0);
+        res("dup'd epoll fd: waker registered via original", g2 & EPOLLIN, "waker event missing");
+        epoll_ctl(epd, EPOLL_CTL_DEL, cs, 0);
+        write(wp[1], "y", 1);
+        close(cs);
+    }
+
+    if (argc > 2) {
+        struct sockaddr_in ra; memset(&ra, 0, sizeof ra); ra.sin_family = AF_INET; ra.sin_port = htons(atoi(argv[2]));
+        inet_pton(AF_INET, argv[1], &ra.sin_addr);
+        int ep4 = epoll_create1(0);
+        r = connect_wait(ep4, &ra, 0, 0x9999, mio, &c);
+        res("remote connect (non-loopback netstack path)", r == 1, r == 0 ? "no EPOLLOUT in 5 s" : "error");
+    }
+    printf("EPOLLTEST DONE fails=%d\n", fails);
+    return fails;
+}
+CEOF
+mkdir -p "${COOKBOOK_STAGE}/usr/bin"
+${GNU_TARGET}-gcc -O1 -o "${COOKBOOK_STAGE}/usr/bin/epolltest" epolltest.c -lpthread
+'''

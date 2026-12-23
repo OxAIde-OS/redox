@@ -1,0 +1,62 @@
+# #5: epoll regression tests (nonblocking connect + epoll, DEL/re-ADD, fd reuse) with relibc built from source.
+include = ["../minimal.toml"]
+
+[general]
+filesystem_size = 1536
+
+[packages]
+bash = {}
+coreutils = {}
+epolltest = "local"
+tokio-https-test = "local"
+base = "local"
+relibc = "source"
+kernel = "source"
+bootloader = "source"
+redoxfs = "source"
+
+[[files]]
+path = "/usr/lib/init.d/97_epolltest.service"
+data = '''
+[unit]
+description = "epoll test"
+
+[service]
+cmd = "/usr/bin/epolltest-run"
+type = "oneshot_async"
+'''
+
+[[files]]
+path = "/usr/bin/epolltest-run"
+mode = 0o755
+data = '''
+#!/usr/bin/env bash
+log() { echo "$(date +%T) $@" > /scheme/debug/no-preserve; }
+sleep 10; mkdir -p /root
+/usr/bin/epolltest 10.0.2.2 5599 2>&1 | while IFS= read -r line; do log "EP $line"; done
+/usr/bin/tokio-https-test 10.0.2.2:5443 /etc/tls-test.pem 12 2>&1 | while IFS= read -r line; do log "EP $line"; done
+log "EPOLLRUN DONE"
+'''
+
+[[files]]
+path = "/etc/tls-test.pem"
+data = '''
+-----BEGIN CERTIFICATE-----
+MIIC5DCCAcygAwIBAgIUBW8WPN50BxclCyPXlV5wQ4TyoQswDQYJKoZIhvcNAQEL
+BQAwEjEQMA4GA1UEAwwHdGVzdC1jYTAeFw0yNjEyMjMwNTM0MjBaFw0yNzAxMjIw
+NTM0MjBaMBIxEDAOBgNVBAMMB3Rlc3QtY2EwggEiMA0GCSqGSIb3DQEBAQUAA4IB
+DwAwggEKAoIBAQCVJLgX505ngLlmH8m4+AzoeARX5KqGxaGxJT9v1h7E41BIVIhh
+mqYEE9JkP7egN/EgpdQcKh4oBMfn7KJB1HIA0jb3CpoGKpyHJ5SN5hpbjJTD7znp
+01t1RSjKJ+1v1aYSFlX6GJkww4F5atP+ctlMRJ7yKR6o8J2dIzopG/cJOb6k1g6/
+lGv1U9TcYYxQyURamQ65FmxroVFSpQO3j7M37/SkVuTArTQY5WyaHXMfL4qHn+Rm
+EseLJd4I1VbcbI+p8mAEoUcMdveUHfdruhfzIHQvtSfPTk+z7T90rkADyIaYZe6/
+7LFsP1NXG9YOn0ECx3kW2bpuLCoCCHzb9pEZAgMBAAGjMjAwMB0GA1UdDgQWBBTL
+AKwhiNhDbXLZVGIb4m0dE0PpnzAPBgNVHRMBAf8EBTADAQH/MA0GCSqGSIb3DQEB
+CwUAA4IBAQAAuWxhUO0yx+e0q9cadbj6vlIlozuagaZ+uF3qMYuAZjsBloLsXl3j
+EXdqKJn790oJnpyK+TEkrhPFvHuFhtZYfOYbiIBPzEpivSb/4xCpWMjxCzL0bTyQ
+Vb6j9s6T0DzlvyGIt+DTddUR0pxj1o+z1sjOUbOTj732mC+CFVIcOhms+Y8XDtGQ
+MOqF+p6h3tBBCqxhl6fZu5TAOBDm7nRvTBXOurCSjQJy6/A4A54tk/b9TiYr0aoX
+zRkd0MBO82co4OJ/7KZm6y8ut01w+owScPlBQ5cYyBKPMITg22pp5V6kUNW1MHBr
+u4rk0EwAOIrO8qZJGBeumQGHaOTCMtwk
+-----END CERTIFICATE-----
+'''

@@ -1,0 +1,8 @@
+[package]
+description = "tokio + rustls HTTPS client test (#5: epoll/mio on Redox)"
+
+[source]
+path = "recipes/tests/tokio-https-test/project"
+
+[build]
+template = "cargo"
