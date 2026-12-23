@@ -299,3 +299,198 @@ index e2f2e3de8..894a8d736 100644
                  disp->Platform == _EGL_PLATFORM_DEVICE)) {
        /* From the EGL_MESA_platform_surfaceless spec (v1):
         *
+diff --git a/src/egl/drivers/dri2/egl_dri2.h b/src/egl/drivers/dri2/egl_dri2.h
+index 1b9dc8270..30a05b79e 100644
+--- a/src/egl/drivers/dri2/egl_dri2.h
++++ b/src/egl/drivers/dri2/egl_dri2.h
+@@ -334,6 +334,11 @@ struct dri2_egl_surface {
+    void *orb_window;
+    void *orb_surface;
+    __DRIimage *redox_back; /* surfaceless GPU path: back buffer of a window surface */
++   /* B2: the window's buffers are dma-bufs Orbital imports (no CPU copy). */
++   __DRIimage *redox_slot[3];
++   bool redox_attached[3];
++   int redox_cur;
++   int redox_dmabuf; /* 0: not tried, 1: in use, -1: off (old Orbital, no GPU compositor, EGL_REDOX_DMABUF=0) */
+ #endif
+ 
+ #ifdef HAVE_X11_PLATFORM
+diff --git a/src/egl/drivers/dri2/platform_surfaceless.c b/src/egl/drivers/dri2/platform_surfaceless.c
+index a5565be13..72a6f5280 100644
+--- a/src/egl/drivers/dri2/platform_surfaceless.c
++++ b/src/egl/drivers/dri2/platform_surfaceless.c
+@@ -51,6 +51,23 @@ surfaceless_alloc_image(struct dri2_egl_display *dri2_dpy,
+       dri2_surf->base.Height, dri2_surf->visual, 0, NULL);
+ }
+ 
++#ifdef __redox__
++static void
++redox_free_slots(struct dri2_egl_display *dri2_dpy,
++                 struct dri2_egl_surface *dri2_surf)
++{
++   for (int i = 0; i < 3; i++) {
++      if (dri2_surf->redox_slot[i]) {
++         dri2_dpy->image->destroyImage(dri2_surf->redox_slot[i]);
++         dri2_surf->redox_slot[i] = NULL;
++      }
++      dri2_surf->redox_attached[i] = false;
++   }
++   dri2_surf->redox_back = NULL;
++   dri2_surf->redox_cur = 0;
++}
++#endif
++
+ static void
+ surfaceless_free_images(struct dri2_egl_surface *dri2_surf)
+ {
+@@ -63,10 +80,7 @@ surfaceless_free_images(struct dri2_egl_surface *dri2_surf)
+    }
+ 
+ #ifdef __redox__
+-   if (dri2_surf->redox_back) {
+-      dri2_dpy->image->destroyImage(dri2_surf->redox_back);
+-      dri2_surf->redox_back = NULL;
+-   }
++   redox_free_slots(dri2_dpy, dri2_surf);
+ #endif
+ 
+    free(dri2_surf->swrast_device_buffer);
+@@ -103,8 +117,10 @@ surfaceless_image_get_buffers(__DRIdrawable *driDrawable, unsigned int format,
+ 
+ #ifdef __redox__
+    if (dri2_surf->orb_window && (buffer_mask & __DRI_IMAGE_BUFFER_BACK)) {
+-      if (!dri2_surf->redox_back)
+-         dri2_surf->redox_back = surfaceless_alloc_image(dri2_dpy, dri2_surf);
++      if (!dri2_surf->redox_slot[dri2_surf->redox_cur])
++         dri2_surf->redox_slot[dri2_surf->redox_cur] =
++            surfaceless_alloc_image(dri2_dpy, dri2_surf);
++      dri2_surf->redox_back = dri2_surf->redox_slot[dri2_surf->redox_cur];
+       buffers->image_mask |= __DRI_IMAGE_BUFFER_BACK;
+       buffers->back = dri2_surf->redox_back;
+    }
+@@ -258,6 +274,93 @@ cleanup_surface:
+    return NULL;
+ }
+ 
++/* B2: hand the finished back buffer to Orbital as a dma-buf instead of mapping and copying it.
++ * Protocol (orbital core.rs): write "X,B,slot,w,h,fourcc,stride,offset,modifier" + sendfd of the
++ * buffer once per slot, then "X,P,slot,alpha" per frame; the present is answered once the frame that
++ * shows it is drawn, which also says the previous buffer is free. Returns false when Orbital cannot
++ * do it (old Orbital, no GPU compositor): the caller then uses the CPU copy path for good. */
++extern long redox_sys_call_v0(unsigned long fd, void *payload,
++                              unsigned long len, unsigned long flags,
++                              const unsigned long *meta,
++                              unsigned long meta_len);
++
++static bool
++redox_dmabuf_present(struct dri2_egl_display *dri2_dpy,
++                     struct dri2_egl_context *dri2_ctx,
++                     struct dri2_egl_surface *s)
++{
++   if (s->redox_dmabuf < 0)
++      return false;
++   if (s->redox_dmabuf == 0) {
++      const char *e = getenv("EGL_REDOX_DMABUF");
++      if (e && *e == '0') {
++         s->redox_dmabuf = -1;
++         return false;
++      }
++   }
++   int cur = s->redox_cur;
++   __DRIimage *img = s->redox_slot[cur];
++   if (!img || !s->orb_window)
++      return false;
++   int winfd = orb_window_fd(s->orb_window);
++
++   if (!s->redox_attached[cur]) {
++      int fd = -1, stride = 0, fourcc = 0, mod_hi = 0, mod_lo = 0, offset = 0;
++      if (!dri2_dpy->image->queryImage(img, __DRI_IMAGE_ATTRIB_FD, &fd) ||
++          fd < 0 ||
++          !dri2_dpy->image->queryImage(img, __DRI_IMAGE_ATTRIB_STRIDE, &stride) ||
++          !dri2_dpy->image->queryImage(img, __DRI_IMAGE_ATTRIB_FOURCC, &fourcc)) {
++         if (fd >= 0)
++            close(fd);
++         s->redox_dmabuf = -1;
++         return false;
++      }
++      dri2_dpy->image->queryImage(img, __DRI_IMAGE_ATTRIB_OFFSET, &offset);
++      unsigned long long mod = 0; /* DRM_FORMAT_MOD_LINEAR when the driver says nothing */
++      if (dri2_dpy->image->queryImage(img, __DRI_IMAGE_ATTRIB_MODIFIER_UPPER, &mod_hi) &&
++          dri2_dpy->image->queryImage(img, __DRI_IMAGE_ATTRIB_MODIFIER_LOWER, &mod_lo))
++         mod = ((unsigned long long)(unsigned)mod_hi << 32) | (unsigned)mod_lo;
++      char cmd[160];
++      int n = snprintf(cmd, sizeof cmd, "X,B,%d,%d,%d,%u,%d,%d,%llu", cur,
++                       s->base.Width, s->base.Height, (unsigned)fourcc,
++                       stride, offset, mod);
++      unsigned long fdv = (unsigned long)fd;
++      unsigned long meta[1] = {0};
++      /* WRITE | FD | FD_CLONE: a sendfd call (relibc/syscall CallFlags) */
++      bool ok = write(winfd, cmd, n) == n &&
++                redox_sys_call_v0(winfd, &fdv, sizeof fdv,
++                                  (1UL << 9) | (1UL << 11) | (1UL << 13),
++                                  meta, 0) >= 0;
++      close(fd);
++      if (!ok) {
++         s->redox_dmabuf = -1;
++         return false;
++      }
++      s->redox_attached[cur] = true;
++   }
++
++   /* The GPU must be done with the frame before Orbital samples it: crocus/Haswell has no implicit
++    * synchronisation between processes (measured, #67), so wait for a fence. */
++   void *fence = dri2_dpy->fence ? dri2_dpy->fence->create_fence(dri2_ctx->dri_context) : NULL;
++   if (fence) {
++      dri2_dpy->fence->client_wait_sync(dri2_ctx->dri_context, fence,
++                                        __DRI2_FENCE_FLAG_FLUSH_COMMANDS,
++                                        1000000000ull * 5);
++      dri2_dpy->fence->destroy_fence(dri2_dpy->dri_screen_render_gpu, fence);
++   }
++
++   char cmd[32];
++   int n = snprintf(cmd, sizeof cmd, "X,P,%d,0", cur);
++   if (write(winfd, cmd, n) != n) {
++      s->redox_dmabuf = -1;
++      return false;
++   }
++   s->redox_dmabuf = 1;
++   s->redox_cur = (cur + 1) % 3;
++   s->redox_back = NULL;
++   return true;
++}
++
+ static EGLBoolean
+ dri2_surfaceless_swap_buffers(_EGLDisplay *disp, _EGLSurface *draw)
+ {
+@@ -275,8 +378,9 @@ dri2_surfaceless_swap_buffers(_EGLDisplay *disp, _EGLSurface *draw)
+    int ww = orb_window_width(dri2_surf->orb_window);
+    int wh = orb_window_height(dri2_surf->orb_window);
+    char *dst = (char *)orb_window_data(dri2_surf->orb_window);
++   bool dmabuf_shown = redox_dmabuf_present(dri2_dpy, dri2_ctx, dri2_surf);
+ 
+-   if (dst && ww > 0 && wh > 0) {
++   if (!dmabuf_shown && dst && ww > 0 && wh > 0) {
+       int stride = 0;
+       void *map_data = NULL;
+       char *src = dri2_dpy->image->mapImage(dri2_ctx->dri_context,
+@@ -303,12 +407,17 @@ dri2_surfaceless_swap_buffers(_EGLDisplay *disp, _EGLSurface *draw)
+       orb_window_sync(dri2_surf->orb_window);
+    }
+ 
++   if (dmabuf_shown && dri2_dpy->flush && dri2_dpy->flush->invalidate)
++      dri2_dpy->flush->invalidate(dri2_surf->dri_drawable);
++
+    /* the Orbital window was resized: follow it with new buffers */
+    if (ww > 0 && wh > 0 && (ww != w || wh != h)) {
+-      if (dri2_surf->redox_back) {
+-         dri2_dpy->image->destroyImage(dri2_surf->redox_back);
+-         dri2_surf->redox_back = NULL;
++      if (dri2_surf->redox_dmabuf > 0) {
++         int winfd = orb_window_fd(dri2_surf->orb_window);
++         if (write(winfd, "X,R", 3) != 3)
++            dri2_surf->redox_dmabuf = -1;
+       }
++      redox_free_slots(dri2_dpy, dri2_surf);
+       dri2_surf->base.Width = ww;
+       dri2_surf->base.Height = wh;
+       if (dri2_dpy->flush && dri2_dpy->flush->invalidate)
