@@ -1,0 +1,30 @@
+# NVIDIA Jetson Xavier NX (Tegra194: 6x Carmel, GIC-400, 8 GiB). Bring-up level M1:
+# serial shell from a live image. NVIDIA UEFI (edk2-nvidia) runs bootloader-live.efi from
+# a removable medium's EFI/BOOT/BOOTAA64.EFI; it loads the whole filesystem into RAM,
+# so no storage or USB driver is needed.
+# Console: the Tegra combined UART (TCU, HSP mailbox -> SPE), the CP2102 debug USB port
+# of the carrier board, 115200. UEFI hands over no stdout-path; the kernel falls back to
+# the nvidia,tegra186-combined-uart node. Framebuffer: GOP, if the firmware provides one.
+# Plan: handoff/task50-jetson-bringup-1223-report.md
+#
+#   CONFIG_NAME=xavier-nx make all  ->  build/aarch64/xavier-nx/harddrive.img
+
+include = ["../minimal.toml"]
+
+[general]
+# Small: the bootloader copies all of it into one contiguous RAM block.
+filesystem_size = 256
+
+[packages]
+base = "local"
+kernel = "source"
+bootloader = "source"
+relibc = "source"
+# Root's shell: bash links libc.so dynamically (the prebuilt ion lacks AT_REDOX_FILETABLE_FD).
+bash = {}
+
+[users.root]
+password = "password"
+uid = 0
+gid = 0
+shell = "/usr/bin/bash"
