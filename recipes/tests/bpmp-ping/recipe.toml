@@ -65,11 +65,11 @@ static int xfer(uint32_t mrq, const void *req, size_t rlen, void *resp, size_t p
 int main(int argc, char **argv) {
     fd = open("/scheme/memory/physical@uc", O_RDWR);
     if (fd < 0) { perror("open physical@uc"); return 1; }
-    volatile uint32_t *hsp = map(HSP_TOP0, 0x1000);
-    uint32_t dim = hsp[0x380 / 4];
-    unsigned sm = dim & 0xf, ss = (dim >> 4) & 0xf, as = (dim >> 8) & 0xf;
-    uint64_t dbphys = HSP_TOP0 + 0x10000 + ((uint64_t)sm << 15) + ((uint64_t)ss << 16) + ((uint64_t)as << 16) + DB_BPMP * DB_SIZE;
-    printf("HSP top0 dimensioning=%#x sm=%u ss=%u as=%u -> BPMP doorbell at %#llx\n", dim, sm, ss, as, (unsigned long long)dbphys);
+    // Reading HSP_DIMENSIONING (top0 + 0x380) raises a fatal CBB SError for the CPU on this board
+    // when Redox runs (boot 16). T194 top0 is 10 x 64 KiB: common, 8 shared mailboxes (4 x 64 KiB),
+    // 4 x 64 KiB of semaphores, doorbells in the last 64 KiB block.
+    uint64_t dbphys = HSP_TOP0 + 0x90000 + DB_BPMP * DB_SIZE;
+    printf("BPMP doorbell assumed at %#llx\n", (unsigned long long)dbphys);
     db = map(dbphys, 0x100);
     printf("doorbell: ENABLE=%#x RAW=%#x PENDING=%#x\n", db[1], db[2], db[3]);
     tx = map(SRAM_TX, 0x1000); rx = map(SRAM_RX, 0x1000);
