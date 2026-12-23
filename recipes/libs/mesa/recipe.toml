@@ -8,7 +8,7 @@ git = "https://gitlab.redox-os.org/redox-os/mesa.git"
 upstream = "https://gitlab.freedesktop.org/mesa/mesa"
 rev = "9850ea1ad7d687240757ebf9a73760ceb4ba28a9"
 # i915d render node: crocus/iris on Redox (SP3 fork)
-patches = ["sp3-intel.patch", "sp3-egl-window.patch", "sp3-loader-redox.patch"]
+patches = ["sp3-intel.patch", "sp3-egl-window.patch", "sp3-loader-redox.patch", "sp3-egl-b2fix.patch"]
 [build]
 template = "custom"
 dependencies = [
