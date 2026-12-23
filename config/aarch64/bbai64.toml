@@ -1,0 +1,27 @@
+# BeagleBoard BeagleBone AI-64 (TI J721E / TDA4VM: 2x Cortex-A72, 4 GiB LPDDR4, GIC-500, TI 8250 UART).
+# Bring-up level M1: serial shell from a live image. U-Boot's UEFI (`bootefi`) runs
+# bootloader-live.efi, which loads this whole filesystem into RAM (no SDHCI driver yet).
+# Console: main_uart0 @ 0x02800000 (stdout-path serial2), 115200 8N1.
+# Plan and boot commands: handoff/task51-ai64-bringup-1223-report.md
+#
+#   CONFIG_NAME=bbai64 make all  ->  build/aarch64/bbai64/harddrive.img
+
+include = ["../minimal.toml"]
+
+[general]
+# Small: the bootloader copies all of it into one contiguous RAM block.
+filesystem_size = 256
+
+[packages]
+base = "local"
+kernel = "source"
+bootloader = "source"
+relibc = "source"
+# Root's shell: bash links libc.so dynamically (the prebuilt ion lacks AT_REDOX_FILETABLE_FD).
+bash = {}
+
+[users.root]
+password = "password"
+uid = 0
+gid = 0
+shell = "/usr/bin/bash"
