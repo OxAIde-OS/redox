@@ -22,6 +22,9 @@ bootloader = "source"
 relibc = "source"
 # Root's shell: bash links libc.so dynamically (the prebuilt ion lacks AT_REDOX_FILETABLE_FD).
 bash = {}
+# SMP stress tests (recipes/tests)
+forkstress = "source"
+condvar-stress = "source"
 
 [users.root]
 password = "password"
