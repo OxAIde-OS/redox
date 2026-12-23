@@ -16,6 +16,7 @@ DYNAMIC_INIT
 export GETTEXT_DIR="${COOKBOOK_SYSROOT}/usr"
 COOKBOOK_CARGO_PATH="cosmic-panel-button" cookbook_cargo
 COOKBOOK_CARGO_PATH="cosmic-applet-time" cookbook_cargo
+COOKBOOK_CARGO_PATH="cosmic-app-list" cookbook_cargo
 
 # The panel starts an applet from its desktop entry by id (Exec=cosmic-panel-button <target desktop id>).
 mkdir -pv "${COOKBOOK_STAGE}/usr/share/applications" "${COOKBOOK_STAGE}/usr/share/icons/hicolor/scalable/apps"
@@ -24,6 +25,9 @@ cp -v "${COOKBOOK_SOURCE}/cosmic-panel-launcher-button/data/com.system76.CosmicP
 cp -v "${COOKBOOK_SOURCE}/cosmic-applet-time/data/com.system76.CosmicAppletTime.desktop" "${COOKBOOK_STAGE}/usr/share/applications/"
 cp -rv "${COOKBOOK_SOURCE}/cosmic-applet-time/data/icons/." "${COOKBOOK_STAGE}/usr/share/icons/" || true
 cp -rv "${COOKBOOK_SOURCE}/cosmic-panel-launcher-button/data/icons/." "${COOKBOOK_STAGE}/usr/share/icons/" || true
+# app tray: running + pinned apps (#57). Dock plugin id com.system76.CosmicAppList
+cp -v "${COOKBOOK_SOURCE}/cosmic-app-list/data/com.system76.CosmicAppList.desktop" "${COOKBOOK_STAGE}/usr/share/applications/"
+cp -rv "${COOKBOOK_SOURCE}/cosmic-app-list/data/icons/." "${COOKBOOK_STAGE}/usr/share/icons/" || true
 cat > "${COOKBOOK_STAGE}/usr/share/applications/com.system76.CosmicLauncher.desktop" <<'EOF'
 [Desktop Entry]
 Name=Launcher
