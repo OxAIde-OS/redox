@@ -7,7 +7,7 @@ diff --git a/src/egl/drivers/dri2/platform_surfaceless.c b/src/egl/drivers/dri2/
  #include <orbital.h>
 +/* i5: re-read the Orbital window size and remap its buffer after a resize (new liborbital;
 + * weak so an older liborbital still loads) */
-+extern int orb_window_resync(void *window) __attribute__((weak));
++#pragma weak orb_window_resync
  #endif
  
  #include "egl_dri2.h"
