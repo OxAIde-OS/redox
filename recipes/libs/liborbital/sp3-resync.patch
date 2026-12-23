@@ -1,0 +1,27 @@
+diff --git a/src/lib.rs b/src/lib.rs
+index 22ec1d3..fa6c822 100644
+--- a/src/lib.rs
++++ b/src/lib.rs
+@@ -246,6 +246,22 @@ pub unsafe extern "C" fn orb_window_fd(window: &mut Window) -> c_int {
+     window.as_raw_fd()
+ }
+ 
++/// Re-read the window's size from Orbital and remap its buffer when it changed (a window object
++/// made with `orb_window_from_fd` never sees the client's resize events). Returns true on change.
++#[no_mangle]
++pub unsafe extern "C" fn orb_window_resync(window: &mut Window) -> bool {
++    let (ow, oh) = (window.width(), window.height());
++    window.sync_path();
++    let (w, h) = (window.width(), window.height());
++    if (w, h) != (ow, oh) && w > 0 && h > 0 {
++        // re-sends the (unchanged) size and remaps the data at the new size
++        window.set_size(w, h);
++        true
++    } else {
++        false
++    }
++}
++
+ #[no_mangle]
+ pub unsafe extern "C" fn orb_window_width(window: &mut Window) -> u32 {
+     window.width()

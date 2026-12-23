@@ -1,0 +1,24 @@
+diff --git a/src/egl/drivers/dri2/platform_surfaceless.c b/src/egl/drivers/dri2/platform_surfaceless.c
+--- a/src/egl/drivers/dri2/platform_surfaceless.c
++++ b/src/egl/drivers/dri2/platform_surfaceless.c
+@@ -35,6 +35,9 @@
+ 
+ #ifdef __redox__
+ #include <orbital.h>
++/* i5: re-read the Orbital window size and remap its buffer after a resize (new liborbital;
++ * weak so an older liborbital still loads) */
++extern int orb_window_resync(void *window) __attribute__((weak));
+ #endif
+ 
+ #include "egl_dri2.h"
+@@ -272,6 +275,10 @@
+ 
+    struct dri2_egl_context *dri2_ctx = dri2_egl_context(ctx);
+    int w = dri2_surf->base.Width, h = dri2_surf->base.Height;
++   /* The window object made from the fd has its own cached size and mapping; the client's
++    * resize events never reach it, so re-sync it before reading the size and the data pointer. */
++   if (orb_window_resync)
++      orb_window_resync(dri2_surf->orb_window);
+    int ww = orb_window_width(dri2_surf->orb_window);
+    int wh = orb_window_height(dri2_surf->orb_window);
+    char *dst = (char *)orb_window_data(dri2_surf->orb_window);

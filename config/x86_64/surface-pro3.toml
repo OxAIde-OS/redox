@@ -607,8 +607,8 @@ data = '''
 #!/usr/bin/env bash
 # softpipe is the only rasteriser that paints web content (llvmpipe shows a white page and a stuck UI,
 # even single-threaded). touch /etc/servo-gl to use Mesa's default driver instead.
-# touch /etc/servo-gpu to render on the Intel GPU (crocus via the i915d render node; needs the
-# Mesa build with surfaceless window surfaces, sp3-egl-window.patch; #5).
+# Default: render on the Intel GPU (crocus via the i915d render node; needs the Mesa build with
+# surfaceless window surfaces, sp3-egl-window.patch; #5). touch /etc/servo-cpu for softpipe.
 # Started from the COSMIC app library it inherits WAYLAND_DISPLAY=wayland-1 and winit would pick Wayland
 # (cosmic-comp: black window, #21). Servo is an Orbital client: touch /etc/servo-wayland to keep it.
 if [ ! -e /etc/servo-wayland ]; then
@@ -617,7 +617,12 @@ if [ ! -e /etc/servo-wayland ]; then
     : "${ORBITAL_DISPLAY:=/scheme/orbital}"
     export DISPLAY ORBITAL_DISPLAY
 fi
-if [ -e /etc/servo-gpu ]; then
+# GPU (crocus) is the default (#5). touch /etc/servo-cpu for the softpipe rasteriser, /etc/servo-gl for
+# Mesa's own default; /etc/servo-gpu forces the GPU even when those exist.
+if [ -e /etc/servo-gpu ] || { [ ! -e /etc/servo-cpu ] && [ ! -e /etc/servo-gl ]; }; then
+    # The COSMIC session (sp3-session) exports software-GL settings; Servo started from the app
+    # library inherits them and would never open the render node, so drop them here.
+    unset COSMIC_CLIENT_MESA_DRIVER LIBGL_ALWAYS_SOFTWARE LIBGL_DRIVERS_PATH GALLIUM_DRIVER
     export EGL_PLATFORM=surfaceless MESA_LOADER_DRIVER_OVERRIDE=crocus
 elif [ ! -e /etc/servo-gl ]; then
     export GALLIUM_DRIVER=softpipe
