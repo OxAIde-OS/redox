@@ -142,3 +142,10 @@ mode = 0o600
 postinstall = true
 uid = 0
 gid = 0
+
+# dwc2d: spawn class drivers from a single-threaded helper (shared with
+# xhcid, base xhcid spawner.rs), so a fork never copies locks held by
+# dwc2d's other threads.
+[[files]]
+path = "/etc/dwc2d-spawner"
+data = ""
