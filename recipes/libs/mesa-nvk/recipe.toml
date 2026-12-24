@@ -1,0 +1,33 @@
+[package]
+description = "Mesa NVK: Vulkan driver for NVIDIA GPUs (Tegra GV11B through the nouveau render node)"
+
+[source]
+git = "https://gitlab.redox-os.org/redox-os/mesa.git"
+upstream = "https://gitlab.freedesktop.org/mesa/mesa"
+branch = "redox-24.0"
+rev = "9850ea1ad7d687240757ebf9a73760ceb4ba28a9"
+
+[build]
+template = "custom"
+dependencies = [
+    "expat",
+    "libdrm",
+    "zlib",
+]
+script = """
+DYNAMIC_INIT
+# NVK is a Vulkan driver only: no gallium, no LLVM, no GL/EGL/GBM. NAK (its shader compiler) is Rust and its
+# bindings come from bindgen: both are host tools (rustc, bindgen, libclang).
+export CFLAGS+=" -DHAVE_PTHREAD=1 -I${COOKBOOK_SYSROOT}/include/libdrm"
+
+COOKBOOK_MESON_FLAGS+=(-Dplatforms= -Dgbm=disabled -Degl=disabled -Dgles1=disabled -Dgles2=disabled -Dopengl=false)
+cookbook_meson \\
+    -Dglx=disabled \\
+    -Dllvm=disabled \\
+    -Dshader-cache=disabled \\
+    -Dgallium-drivers= \\
+    -Dvulkan-drivers=nouveau-experimental \\
+    -Dvulkan-layers= \\
+    -Dtools= \\
+    -Dbuild-tests=false
+"""
