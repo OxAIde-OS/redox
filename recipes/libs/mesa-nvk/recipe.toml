@@ -6,6 +6,8 @@ git = "https://gitlab.redox-os.org/redox-os/mesa.git"
 upstream = "https://gitlab.freedesktop.org/mesa/mesa"
 branch = "redox-24.0"
 rev = "9850ea1ad7d687240757ebf9a73760ceb4ba28a9"
+# libnvk includes git_sha1.h without depending on it: the first build races
+patches = ["nvk-sha1-dep.patch"]
 
 [build]
 template = "custom"
@@ -20,7 +22,34 @@ DYNAMIC_INIT
 # bindings come from bindgen: both are host tools (rustc, bindgen, libclang).
 export CFLAGS+=" -DHAVE_PTHREAD=1 -I${COOKBOOK_SYSROOT}/include/libdrm"
 
-COOKBOOK_MESON_FLAGS+=(-Dplatforms= -Dgbm=disabled -Degl=disabled -Dgles1=disabled -Dgles2=disabled -Dopengl=false)
+# Host tools for NAK: bindgen (built here, needs libclang from the toolchain), and the Rust compilers for meson:
+# the target one (aarch64-unknown-redox) and the build machine's one (proc macros).
+env -u CARGO_BUILD_TARGET cargo install bindgen-cli --locked --root "${COOKBOOK_BUILD}/host"
+export PATH="${COOKBOOK_BUILD}/host/bin:${PATH}"
+export LIBCLANG_PATH="$(dirname "$(command -v rustc)")/../../clang-install/lib"
+RUSTC_BIN="$(command -v rustc)"
+cat > rust_cross.txt <<EOF2
+[binaries]
+rust = ['${RUSTC_BIN}', '--target', '${TARGET}', '-C', 'linker=${TARGET}-gcc']
+bindgen = '${COOKBOOK_BUILD}/host/bin/bindgen-nightly'
+EOF2
+# This toolchain is a -dev rustc, and meson passes its version as --rust-target, which bindgen rejects.
+cat > "${COOKBOOK_BUILD}/host/bin/bindgen-nightly" <<'EOF2'
+#!/bin/sh
+for a; do
+    shift
+    case "$a" in
+        --rust-target=*-dev) a="--rust-target=nightly" ;;
+        *-dev) [ "$prev" = "--rust-target" ] && a="nightly" ;;
+    esac
+    prev="$a"
+    set -- "$@" "$a"
+done
+exec "$(dirname "$0")/bindgen" "$@"
+EOF2
+chmod +x "${COOKBOOK_BUILD}/host/bin/bindgen-nightly"
+
+COOKBOOK_MESON_FLAGS+=(--cross-file rust_cross.txt --wrap-mode=default -Dplatforms= -Dgbm=disabled -Degl=disabled -Dgles1=disabled -Dgles2=disabled -Dopengl=false)
 cookbook_meson \\
     -Dglx=disabled \\
     -Dllvm=disabled \\

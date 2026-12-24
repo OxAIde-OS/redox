@@ -1,0 +1,12 @@
+--- a/src/nouveau/vulkan/meson.build
++++ b/src/nouveau/vulkan/meson.build
+@@ -91,7 +91,7 @@
+   'nvk',
+   [
+     nvk_entrypoints,
+     cl_generated,
+-    nvk_files,
++    nvk_files, sha1_h,
+   ],
+   include_directories : [
+     inc_gallium,

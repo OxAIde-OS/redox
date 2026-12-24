@@ -12,4 +12,5 @@ mesonflags = [
     "-Dnouveau=enabled",
     "-Dradeon=disabled",
     "-Dvmwgfx=disabled",
+    "-Dtests=false",
 ]
