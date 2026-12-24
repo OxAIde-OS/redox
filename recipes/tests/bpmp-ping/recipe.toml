@@ -4,7 +4,8 @@ script = '''
 cat > bpmp-ping.c <<'CEOF'
 // Tegra194 BPMP IPC probe (Xavier NX): MRQ_PING, then optional MRQ_PG / MRQ_CLK / MRQ_RESET queries.
 // Protocol facts: edk2-nvidia BpmpIpc (BSD-2-Clause-Patent): IVC frames in SRAM + HSP doorbell;
-// message layouts: bpmp-abi.h (GPL-2.0 OR MIT). Physical map through /scheme/memory/physical@uc.
+// message layouts: bpmp-abi.h (GPL-2.0 OR MIT). Physical map through /scheme/memory/physical@dev (Device-nGnRnE: the @uc type is Normal-NC on aarch64 and
+// speculative/gathered accesses to the HSP blocks raise a fatal CBB SError).
 #include <fcntl.h>
 #include <stdint.h>
 #include <stdio.h>
@@ -36,13 +37,22 @@ static void *map(uint64_t phys, size_t len) {
     return p + (phys - base);
 }
 
+static void wcopy_in(volatile uint8_t *dst, const void *src, size_t n) {   // 32-bit accesses only (Device memory)
+    volatile uint32_t *d = (volatile uint32_t *)dst; const uint32_t *s = src;
+    for (size_t i = 0; i < (n + 3) / 4; i++) d[i] = s[i];
+}
+static void wcopy_out(void *dst, const volatile uint8_t *src, size_t n) {
+    uint32_t *d = dst; const volatile uint32_t *s = (const volatile uint32_t *)src;
+    for (size_t i = 0; i < (n + 3) / 4; i++) d[i] = s[i];
+}
+
 static volatile uint32_t *db;
 static struct ivc *tx, *rx;
 
 static int xfer(uint32_t mrq, const void *req, size_t rlen, void *resp, size_t plen, int32_t *err) {
     if (rx->write_count - rx->read_count) { printf("  rx not idle (w=%u r=%u)\n", rx->write_count, rx->read_count); }
     tx->msg = mrq; tx->flags = 1; // IVC_FLAGS_DO_ACK
-    memcpy((void *)tx->data, req, rlen);
+    wcopy_in(tx->data, req, rlen);
     tx->write_count++;
     __sync_synchronize();
     if (!(db[1] & (1u << CCPLEX_NS))) { printf("  doorbell not enabled for CCPLEX (ENABLE=%#x)\n", db[1]); return -1; }
@@ -51,7 +61,7 @@ static int xfer(uint32_t mrq, const void *req, size_t rlen, void *resp, size_t p
         __sync_synchronize();
         if (rx->write_count - rx->read_count == 1) {
             *err = (int32_t)rx->msg;
-            memcpy(resp, (const void *)rx->data, plen);
+            wcopy_out(resp, rx->data, plen);
             rx->read_count++;
             __sync_synchronize();
             return 0;
@@ -63,13 +73,14 @@ static int xfer(uint32_t mrq, const void *req, size_t rlen, void *resp, size_t p
 }
 
 int main(int argc, char **argv) {
-    fd = open("/scheme/memory/physical@uc", O_RDWR);
-    if (fd < 0) { perror("open physical@uc"); return 1; }
+    fd = open("/scheme/memory/physical@dev", O_RDWR);
+    if (fd < 0) { perror("open physical@dev"); return 1; }
     // Reading HSP_DIMENSIONING (top0 + 0x380) raises a fatal CBB SError for the CPU on this board
     // when Redox runs (boot 16). T194 top0 is 10 x 64 KiB: common, 8 shared mailboxes (4 x 64 KiB),
     // 4 x 64 KiB of semaphores, doorbells in the last 64 KiB block.
     uint64_t dbphys = HSP_TOP0 + 0x90000 + DB_BPMP * DB_SIZE;
-    printf("BPMP doorbell assumed at %#llx\n", (unsigned long long)dbphys);
+    { volatile uint32_t *h = map(HSP_TOP0, 0x1000); printf("HSP dimensioning=%#x\n", h[0x380 / 4]); }
+    printf("BPMP doorbell at %#llx\n", (unsigned long long)dbphys);
     db = map(dbphys, 0x100);
     printf("doorbell: ENABLE=%#x RAW=%#x PENDING=%#x\n", db[1], db[2], db[3]);
     tx = map(SRAM_TX, 0x1000); rx = map(SRAM_RX, 0x1000);
@@ -83,11 +94,11 @@ int main(int argc, char **argv) {
     // MRQ_PG (66) CMD_PG_GET_STATE for argv[1] (default GPU power domain 0x1b): {cmd=GET_STATE=?}
     // Layout is checked against bpmp-abi.h before use; only the ping is guaranteed here.
     uint32_t pg_id = argc > 1 ? strtoul(argv[1], 0, 0) : 0x1b;
-    uint32_t pgreq[3] = {2 /*CMD_PG_GET_STATE*/, pg_id, 0}, pgresp[3] = {0};
+    uint32_t pgreq[3] = {2 /*CMD_PG_GET_STATE*/, pg_id, 0}, pgresp[4] = {0};
     rc = xfer(66, pgreq, 8, pgresp, 12, &err);
     printf("MRQ_PG get_state(%#x) rc=%d err=%d resp=%#x %#x %#x\n", pg_id, rc, err, pgresp[0], pgresp[1], pgresp[2]);
 
-    uint32_t nmreq[2] = {3 /*CMD_PG_GET_NAME*/, pg_id}; char name[64] = {0};
+    uint32_t nmreq[2] = {3 /*CMD_PG_GET_NAME*/, pg_id}; char name[64] __attribute__((aligned(4))) = {0};
     rc = xfer(66, nmreq, 8, name, 40, &err);
     printf("MRQ_PG get_name(%#x) rc=%d err=%d name=\"%.40s\"\n", pg_id, rc, err, name);
 
