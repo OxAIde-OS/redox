@@ -28,6 +28,8 @@ forkstress = "source"
 condvar-stress = "source"
 # BPMP IPC probe (task54)
 bpmp-ping = "source"
+# physical register peek/poke (Device memory), for GPU/NIC bring-up
+mmio-peek = "source"
 # SSH (key only) over the SoC Ethernet (eqosd)
 openssh = "source"
 

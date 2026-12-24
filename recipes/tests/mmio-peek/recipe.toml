@@ -1,0 +1,43 @@
+[build]
+template = "custom"
+script = '''
+cat > mmio-peek.c <<'CEOF'
+// mmio-peek: read or write 32-bit physical registers through /scheme/memory/physical@dev
+// (Device-nGnRnE; the @uc type is Normal-NC on aarch64 and raises fatal bus errors on Tegra194 HSP/GPU blocks).
+//   mmio-peek ADDR [COUNT]         read COUNT words from ADDR (hex), 4-byte aligned
+//   mmio-peek -w ADDR VALUE        write one word
+#include <fcntl.h>
+#include <stdint.h>
+#include <stdio.h>
+#include <stdlib.h>
+#include <string.h>
+#include <sys/mman.h>
+#include <unistd.h>
+
+int main(int argc, char **argv) {
+    int w = argc > 1 && !strcmp(argv[1], "-w");
+    int a = w ? 2 : 1;
+    if (argc <= a) { fprintf(stderr, "usage: mmio-peek ADDR [COUNT] | -w ADDR VALUE\n"); return 2; }
+    uint64_t phys = strtoull(argv[a], 0, 16);
+    uint32_t val = w && argc > a + 1 ? strtoul(argv[a + 1], 0, 16) : 0;
+    int count = !w && argc > a + 1 ? atoi(argv[a + 1]) : 1;
+    int fd = open("/scheme/memory/physical@dev", O_RDWR);
+    if (fd < 0) { perror("open physical@dev"); return 1; }
+    uint64_t base = phys & ~0xfffULL;
+    size_t len = ((phys + 4 * (uint64_t)count - base) + 0xfff) & ~0xfffULL;
+    volatile uint32_t *p = mmap(NULL, len, PROT_READ | PROT_WRITE, MAP_SHARED, fd, base);
+    if (p == MAP_FAILED) { perror("mmap"); return 1; }
+    volatile uint32_t *r = p + (phys - base) / 4;
+    if (w) { setvbuf(stdout, 0, _IONBF, 0); printf("write %#llx <- %#x\n", (unsigned long long)phys, val); *r = val; printf("ok\n"); return 0; }
+    setvbuf(stdout, 0, _IONBF, 0);
+    for (int i = 0; i < count; i++) {
+        printf("%#llx: ", (unsigned long long)(phys + 4 * i));
+        uint32_t v = r[i];
+        printf("%08x\n", v);
+    }
+    return 0;
+}
+CEOF
+mkdir -p "${COOKBOOK_STAGE}/usr/bin"
+${GNU_TARGET}-gcc -O1 -o "${COOKBOOK_STAGE}/usr/bin/mmio-peek" mmio-peek.c
+'''
