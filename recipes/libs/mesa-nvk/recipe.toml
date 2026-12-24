@@ -11,7 +11,7 @@ rev = "9850ea1ad7d687240757ebf9a73760ceb4ba28a9"
 template = "custom"
 dependencies = [
     "expat",
-    "libdrm",
+    "libdrm-nouveau",
     "zlib",
 ]
 script = """

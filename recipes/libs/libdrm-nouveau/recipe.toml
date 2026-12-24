@@ -1,0 +1,15 @@
+[package]
+description = "libdrm with libdrm_nouveau, for Mesa NVK (a separate build so the shared libdrm keeps nouveau disabled)"
+
+[source]
+same_as = "../libdrm"
+
+[build]
+template = "meson"
+mesonflags = [
+    "-Damdgpu=disabled",
+    "-Dintel=disabled",
+    "-Dnouveau=enabled",
+    "-Dradeon=disabled",
+    "-Dvmwgfx=disabled",
+]
