@@ -2,6 +2,7 @@
 # serial shell from a live image. NVIDIA UEFI (edk2-nvidia) runs bootloader-live.efi from
 # a removable medium's EFI/BOOT/BOOTAA64.EFI; it loads the whole filesystem into RAM,
 # so no storage or USB driver is needed.
+# Network: the SoC EQOS Ethernet (eqosd, clocks and reset through bpmpd), DHCP, SSH.
 # Console: the Tegra combined UART (TCU, HSP mailbox -> SPE), the CP2102 debug USB port
 # of the carrier board, 115200. UEFI hands over no stdout-path; the kernel falls back to
 # the nvidia,tegra186-combined-uart node. Framebuffer: GOP, if the firmware provides one.
@@ -27,9 +28,122 @@ forkstress = "source"
 condvar-stress = "source"
 # BPMP IPC probe (task54)
 bpmp-ping = "source"
+# SSH (key only) over the SoC Ethernet (eqosd)
+openssh = "source"
 
 [users.root]
 password = "password"
 uid = 0
 gid = 0
 shell = "/usr/bin/bash"
+
+# ---- SSH: same as config/aarch64/rpi4.toml ----
+[[files]]
+path = "/etc/ssh/sshd_config"
+postinstall = true
+data = """
+Port 22
+# IPv6 is not working on Redox yet
+AddressFamily inet
+HostKey /etc/ssh/ssh_host_ed25519_key
+HostKey /etc/ssh/ssh_host_ecdsa_key
+HostKey /etc/ssh/ssh_host_rsa_key
+# Root by key only, for driver bring-up (probing needs root).
+PermitRootLogin prohibit-password
+PubkeyAuthentication yes
+AuthorizedKeysFile .ssh/authorized_keys
+PasswordAuthentication no
+KbdInteractiveAuthentication no
+PermitEmptyPasswords no
+Subsystem sftp /usr/libexec/sftp-server
+# Drop unauthenticated connections after 60 s. relibc has no setitimer(),
+# so the openssh recipe patch emulates the timer with alarm().
+LoginGraceTime 60
+"""
+
+# OpenSSH privilege separation user and chroot directory.
+# Fixed uid below 1000 so `user` keeps uid 1000. Its home must NOT be
+# /var/empty: the installer creates users after files and chowns each home
+# to its user, but sshd requires /var/empty to be root-owned.
+[users.sshd]
+password = ""
+uid = 74
+gid = 74
+home = "/var/lib/sshd"
+shell = "/usr/bin/false"
+
+[[files]]
+path = "/var/empty"
+data = ""
+directory = true
+mode = 0o755
+postinstall = true
+uid = 0
+gid = 0
+
+[[files]]
+path = "/home/user/.ssh"
+data = ""
+directory = true
+mode = 0o700
+postinstall = true
+uid = 1000
+gid = 1000
+
+[[files]]
+path = "/home/user/.ssh/authorized_keys"
+data = """
+ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAII8f4jy4Hydb82aU7oVQ73A5aCZ0FO5P6J65VjXe7r5e user@bazzite
+"""
+mode = 0o600
+postinstall = true
+uid = 1000
+gid = 1000
+
+# Generate any missing host keys on first boot, then run sshd.
+[[files]]
+path = "/usr/lib/init.d/20_ssh-keygen.service"
+data = """
+[unit]
+description = "Generate SSH host keys"
+
+[service]
+cmd = "ssh-keygen"
+args = ["-A"]
+type = "oneshot"
+"""
+
+[[files]]
+path = "/usr/lib/init.d/20_sshd.service"
+data = """
+[unit]
+description = "OpenSSH server"
+requires_weak = [
+    "10_net.target",
+    "20_ssh-keygen.service",
+]
+
+[service]
+cmd = "/usr/bin/sshd"
+args = ["-D", "-e"]
+type = "oneshot_async"
+"""
+
+[[files]]
+path = "/home/root/.ssh"
+data = ""
+directory = true
+mode = 0o700
+postinstall = true
+uid = 0
+gid = 0
+
+[[files]]
+path = "/home/root/.ssh/authorized_keys"
+data = """
+ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAII8f4jy4Hydb82aU7oVQ73A5aCZ0FO5P6J65VjXe7r5e user@bazzite
+"""
+mode = 0o600
+postinstall = true
+uid = 0
+gid = 0
