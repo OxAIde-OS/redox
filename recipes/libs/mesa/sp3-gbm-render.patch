@@ -1,0 +1,136 @@
+diff --git a/src/gbm/backends/dri/gbm_dri.c b/src/gbm/backends/dri/gbm_dri.c
+--- a/src/gbm/backends/dri/gbm_dri.c	2026-12-25 08:28:32.126577783 -0600
++++ b/src/gbm/backends/dri/gbm_dri.c	2026-12-25 08:28:32.139436889 -0600
+@@ -38,6 +38,9 @@
+ #include <sys/types.h>
+ #include <unistd.h>
+ #include <dlfcn.h>
++#include <fcntl.h>
++#include <sys/stat.h>
++#include <sys/sysmacros.h>
+ #include <xf86drm.h>
+ #include "drm-uapi/drm_fourcc.h"
+ 
+@@ -286,6 +289,13 @@
+    return loader_open_driver(dri->driver_name, &dri->driver, search_path_vars);
+ }
+ 
++/* Redox: the KMS (display) file does not do render ioctls; the DRI screen lives on the render node. */
++static int
++dri_screen_fd(struct gbm_dri_device *dri)
++{
++   return dri->render_fd >= 0 ? dri->render_fd : dri->base.v0.fd;
++}
++
+ static int
+ dri_screen_create_for_driver(struct gbm_dri_device *dri, char *driver_name)
+ {
+@@ -315,7 +325,7 @@
+ 
+    dri->driver_extensions = extensions;
+    dri->loader_extensions = gbm_dri_screen_extensions;
+-   dri->screen = dri->mesa->createNewScreen(0, swrast ? -1 : dri->base.v0.fd,
++   dri->screen = dri->mesa->createNewScreen(0, swrast ? -1 : dri_screen_fd(dri),
+                                             dri->loader_extensions,
+                                             dri->driver_extensions,
+                                             &dri->driver_configs, dri);
+@@ -352,7 +362,7 @@
+ {
+    char *driver_name;
+ 
+-   driver_name = loader_get_driver_for_fd(dri->base.v0.fd);
++   driver_name = loader_get_driver_for_fd(dri_screen_fd(dri));
+    if (!driver_name)
+       return -1;
+ 
+@@ -633,6 +643,26 @@
+       return ret;
+    }
+ 
++   if (dri->render_fd >= 0 && plane == 0) {
++      /* Redox: GEM handles of the render node mean nothing on the KMS file: import the image there. */
++      if (bo->kms_handle == 0) {
++         int dmabuf = -1;
++         uint32_t h = 0;
++         if (!dri->image->queryImage(bo->image, __DRI_IMAGE_ATTRIB_FD, &dmabuf) || dmabuf < 0) {
++            errno = EINVAL;
++            return ret;
++         }
++         if (drmPrimeFDToHandle(dri->base.v0.fd, dmabuf, &h)) {
++            close(dmabuf);
++            return ret;
++         }
++         close(dmabuf);
++         bo->kms_handle = h;
++      }
++      ret.u32 = bo->kms_handle;
++      return ret;
++   }
++
+    __DRIimage *image = dri->image->fromPlanar(bo->image, plane, NULL);
+    if (image) {
+       dri->image->queryImage(image, __DRI_IMAGE_ATTRIB_HANDLE, &ret.s32);
+@@ -786,6 +816,8 @@
+    struct drm_mode_destroy_dumb arg;
+ 
+    if (bo->image != NULL) {
++      if (bo->kms_handle)
++         drmCloseBufferHandle(dri->base.v0.fd, bo->kms_handle);
+       dri->image->destroyImage(bo->image);
+    } else {
+       gbm_dri_bo_unmap_dumb(bo);
+@@ -1237,6 +1269,8 @@
+    dlclose(dri->driver);
+    free(dri->driver_name);
+ 
++   if (dri->render_fd >= 0)
++      close(dri->render_fd);
+    free(dri);
+ }
+ 
+@@ -1287,6 +1321,17 @@
+ 
+    mtx_init(&dri->mutex, mtx_plain);
+ 
++   dri->render_fd = -1;
++#ifdef __redox__
++   {
++      /* A KMS-only file (the display file from the input scheme) cannot render: render on the render node. */
++      struct stat st;
++      if (fstat(fd, &st) == 0 &&
++          !(S_ISCHR(st.st_mode) && major(st.st_rdev) == 226 && minor(st.st_rdev) >= 128))
++         dri->render_fd = open("/dev/dri/renderD128", O_RDWR | O_CLOEXEC);
++   }
++#endif
++
+    force_sw = debug_get_bool_option("GBM_ALWAYS_SOFTWARE", false);
+    if (!force_sw) {
+       ret = dri_screen_create(dri);
+@@ -1302,6 +1347,8 @@
+    return &dri->base;
+ 
+ err_dri:
++   if (dri->render_fd >= 0)
++      close(dri->render_fd);
+    free(dri);
+ 
+    return NULL;
+diff --git a/src/gbm/backends/dri/gbm_driint.h b/src/gbm/backends/dri/gbm_driint.h
+--- a/src/gbm/backends/dri/gbm_driint.h	2026-12-25 08:28:32.129028637 -0600
++++ b/src/gbm/backends/dri/gbm_driint.h	2026-12-25 08:28:32.139269578 -0600
+@@ -65,6 +65,7 @@
+ 
+    void *driver;
+    char *driver_name; /* Name of the DRI module, without the _dri suffix */
++   int render_fd; /* Redox: render node used for the DRI screen when the gbm fd is a KMS-only file, or -1 */
+    bool software; /* A software driver was loaded */
+ 
+    __DRIscreen *screen;
+@@ -126,6 +127,7 @@
+    /* Used for cursors and the swrast front BO */
+    uint32_t handle, size;
+    void *map;
++   uint32_t kms_handle; /* Redox: the image imported into the KMS file (PRIME), or 0 */
+ };
+ 
+ struct gbm_dri_surface {
