@@ -1,0 +1,19 @@
+[package]
+name = "greetd-redox"
+version = "0.1.0"
+edition = "2021"
+description = "greetd IPC compatible login daemon for Redox (own implementation, authenticates through redox_users like orblogin)"
+license = "MIT"
+
+[[bin]]
+name = "greetd"
+path = "src/main.rs"
+
+[dependencies]
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+redox_users = "0.4"
+
+[[bin]]
+name = "greetctl"
+path = "src/greetctl.rs"
