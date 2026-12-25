@@ -19,6 +19,7 @@ cat > gbmtest.c <<'CEOF'
 #include <xf86drm.h>
 #include <xf86drmMode.h>
 
+extern ssize_t redox_fpath(int fd, void *buf, size_t count);
 static int fails = 0;
 #define STAGE(name, ok, ...) do { printf("%s: %s ", (ok) ? "PASS" : "FAIL", name); printf(__VA_ARGS__); printf("\n"); fflush(stdout); if (!(ok)) { fails++; } } while (0)
 
@@ -28,6 +29,15 @@ int main(int argc, char **argv) {
     int cfd = open("/scheme/input/consumer", O_RDONLY | O_NONBLOCK);
     STAGE("open input consumer", cfd >= 0, "fd %d errno %d", cfd, cfd < 0 ? errno : 0);
     if (cfd < 0) return 1;
+    {
+        char pb[256] = {0};
+        ssize_t pn = redox_fpath(cfd, pb, sizeof pb - 1);
+        int own = -1;
+        if (pn > 0) { pb[pn] = 0; int e = (int)pn; while (e > 0 && pb[e - 1] >= '0' && pb[e - 1] <= '9') e--; if (e < pn) own = atoi(pb + e); }
+        printf("consumer path '%s' -> own VT %d (argument VT %d)\n", pn > 0 ? pb : "?", own, vt);
+        if (own >= 0) vt = vt >= 0 ? own : -1;
+        if (own >= 0 && argc > 1) vt = own;
+    }
     int fd = openat(cfd, "display", O_RDWR | O_CLOEXEC | O_NONBLOCK);
     STAGE("open display file", fd >= 0, "fd %d errno %d", fd, fd < 0 ? errno : 0);
     if (fd < 0) return 1;
@@ -37,6 +47,19 @@ int main(int argc, char **argv) {
     drmModeResPtr res = drmModeGetResources(fd);
     STAGE("drmModeGetResources", res != NULL, "connectors %d crtcs %d", res ? res->count_connectors : -1, res ? res->count_crtcs : -1);
     if (!res) return 1;
+    for (int i = 0; i < res->count_crtcs; i++) {
+        drmModeCrtcPtr c = drmModeGetCrtc(fd, res->crtcs[i]);
+        printf("crtc %u: mode_valid %d fb %u pos %u,%u\n", res->crtcs[i], c ? c->mode_valid : -1, c ? c->buffer_id : 0, c ? c->x : 0, c ? c->y : 0);
+        if (c) drmModeFreeCrtc(c);
+    }
+    for (int i = 0; i < res->count_encoders; i++) {
+        drmModeEncoderPtr e = drmModeGetEncoder(fd, res->encoders[i]);
+        if (e) { printf("encoder %u: crtc %u possible_crtcs %#x possible_clones %#x\n", e->encoder_id, e->crtc_id, e->possible_crtcs, e->possible_clones); drmModeFreeEncoder(e); }
+    }
+    for (int i = 0; i < res->count_connectors; i++) {
+        drmModeConnectorPtr c = drmModeGetConnector(fd, res->connectors[i]);
+        if (c) { printf("connector %u: type %u conn %d encoder %u modes %d (%s)\n", c->connector_id, c->connector_type, c->connection, c->encoder_id, c->count_modes, c->count_modes ? c->modes[0].name : "-"); drmModeFreeConnector(c); }
+    }
     drmModeConnectorPtr conn = NULL;
     for (int i = 0; i < res->count_connectors && !conn; i++) {
         drmModeConnectorPtr c = drmModeGetConnector(fd, res->connectors[i]);
@@ -144,6 +167,7 @@ int main(int argc, char **argv) {
 
     if (vt >= 0) { snprintf(cmd, sizeof cmd, "inputd -A %d", vt); printf("activating VT %d\n", vt); system(cmd); sleep(2); }
     r = drmModeSetCrtc(fd, crtc_id, fb, 0, 0, &conn->connector_id, 1, &mode);
+    { drmModeCrtcPtr c = drmModeGetCrtc(fd, crtc_id); printf("after SETCRTC: crtc %u fb %u mode_valid %d\n", crtc_id, c ? c->buffer_id : 0, c ? c->mode_valid : -1); if (c) drmModeFreeCrtc(c); }
     STAGE("drmModeSetCrtc (a blue screen on the panel)", r == 0, "ret %d errno %d", r, errno);
     sleep(5);
     if (vt >= 0) { snprintf(cmd, sizeof cmd, "inputd -A %d", back); printf("switching back to VT %d\n", back); system(cmd); }
