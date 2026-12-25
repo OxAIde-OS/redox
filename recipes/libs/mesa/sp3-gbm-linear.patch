@@ -1,0 +1,37 @@
+--- a/src/gbm/backends/dri/gbm_dri.c	2026-12-25 11:36:15.927155945 -0600
++++ b/src/gbm/backends/dri/gbm_dri.c	2026-12-25 11:36:15.928165122 -0600
+@@ -816,8 +816,11 @@
+    struct drm_mode_destroy_dumb arg;
+ 
+    if (bo->image != NULL) {
+-      if (bo->kms_handle)
+-         drmCloseBufferHandle(dri->base.v0.fd, bo->kms_handle);
++      if (bo->kms_handle) {
++         /* Redox: the display file has no GEM_CLOSE; DESTROY_DUMB drops any handle of that file. */
++         struct drm_mode_destroy_dumb darg = { .handle = bo->kms_handle };
++         drmIoctl(dri->base.v0.fd, DRM_IOCTL_MODE_DESTROY_DUMB, &darg);
++      }
+       dri->image->destroyImage(bo->image);
+    } else {
+       gbm_dri_bo_unmap_dumb(bo);
+@@ -1088,6 +1091,12 @@
+       goto failed;
+    }
+ 
++   if (dri->render_fd >= 0 && (usage & GBM_BO_USE_SCANOUT)) {
++      /* Redox: the display driver can only scan out linear buffers (ADDFB rejects tiled ones). */
++      usage |= GBM_BO_USE_LINEAR;
++      modifiers = NULL;
++   }
++
+    if (usage & GBM_BO_USE_SCANOUT)
+       dri_use |= __DRI_IMAGE_USE_SCANOUT;
+    if (usage & GBM_BO_USE_CURSOR)
+@@ -1343,6 +1352,7 @@
+       if (fstat(fd, &st) == 0 &&
+           !(S_ISCHR(st.st_mode) && major(st.st_rdev) == 226 && minor(st.st_rdev) >= 128))
+          dri->render_fd = open("/dev/dri/renderD128", O_RDWR | O_CLOEXEC);
++      fprintf(stderr, "gbm(redox): fd %d -> render fd %d (errno %d)\n", fd, dri->render_fd, dri->render_fd < 0 ? errno : 0);
+    }
+ #endif
+ 
