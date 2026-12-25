@@ -1,0 +1,121 @@
+[build]
+template = "custom"
+dependencies = ["mesa", "libdrm", "liborbital", "libwayland", "libffi", "expat", "zlib"]
+script = '''
+cat > gbmtest.c <<'CEOF'
+// gbmtest (cosmic-comp#6): the cosmic-comp KMS backend path on the i915 display file, stage by stage.
+// usage: gbmtest [vt [back_vt]]   vt: this VT is activated with `inputd -A` before the modeset, back_vt (default 5) afterwards
+#include <EGL/egl.h>
+#include <EGL/eglext.h>
+#include <GLES2/gl2.h>
+#include <errno.h>
+#include <fcntl.h>
+#include <gbm.h>
+#include <stdint.h>
+#include <stdio.h>
+#include <stdlib.h>
+#include <string.h>
+#include <unistd.h>
+#include <xf86drm.h>
+#include <xf86drmMode.h>
+
+static int fails = 0;
+#define STAGE(name, ok, ...) do { printf("%s: %s ", (ok) ? "PASS" : "FAIL", name); printf(__VA_ARGS__); printf("\n"); fflush(stdout); if (!(ok)) { fails++; } } while (0)
+
+int main(int argc, char **argv) {
+    int vt = argc > 1 ? atoi(argv[1]) : -1, back = argc > 2 ? atoi(argv[2]) : 5;
+    char cmd[64];
+    int cfd = open("/scheme/input/consumer", O_RDONLY | O_NONBLOCK);
+    STAGE("open input consumer", cfd >= 0, "fd %d errno %d", cfd, cfd < 0 ? errno : 0);
+    if (cfd < 0) return 1;
+    int fd = openat(cfd, "display", O_RDWR | O_CLOEXEC | O_NONBLOCK);
+    STAGE("open display file", fd >= 0, "fd %d errno %d", fd, fd < 0 ? errno : 0);
+    if (fd < 0) return 1;
+
+    drmVersionPtr ver = drmGetVersion(fd);
+    printf("drm version: %s\n", ver ? ver->name : "(none)");
+    drmModeResPtr res = drmModeGetResources(fd);
+    STAGE("drmModeGetResources", res != NULL, "connectors %d crtcs %d", res ? res->count_connectors : -1, res ? res->count_crtcs : -1);
+    if (!res) return 1;
+    drmModeConnectorPtr conn = NULL;
+    for (int i = 0; i < res->count_connectors && !conn; i++) {
+        drmModeConnectorPtr c = drmModeGetConnector(fd, res->connectors[i]);
+        if (c && c->connection == DRM_MODE_CONNECTED && c->count_modes > 0) conn = c; else if (c) drmModeFreeConnector(c);
+    }
+    STAGE("connected connector", conn != NULL, "");
+    if (!conn) return 1;
+    drmModeModeInfo mode = conn->modes[0];
+    uint32_t crtc_id = 0;
+    if (conn->encoder_id) { drmModeEncoderPtr e = drmModeGetEncoder(fd, conn->encoder_id); if (e) { crtc_id = e->crtc_id; drmModeFreeEncoder(e); } }
+    if (!crtc_id) crtc_id = res->crtcs[0];
+    printf("connector %u mode %dx%d crtc %u\n", conn->connector_id, mode.hdisplay, mode.vdisplay, crtc_id);
+
+    struct gbm_device *gbm = gbm_create_device(fd);
+    STAGE("gbm_create_device", gbm != NULL, "backend '%s'", gbm ? gbm_device_get_backend_name(gbm) : "-");
+    if (!gbm) return 1;
+    int fmt_ok = gbm_device_is_format_supported(gbm, GBM_FORMAT_XRGB8888, GBM_BO_USE_SCANOUT | GBM_BO_USE_RENDERING);
+    STAGE("XRGB8888 scanout+render supported", fmt_ok, "");
+
+    PFNEGLGETPLATFORMDISPLAYEXTPROC gpd = (PFNEGLGETPLATFORMDISPLAYEXTPROC)eglGetProcAddress("eglGetPlatformDisplayEXT");
+    EGLDisplay d = gpd ? gpd(EGL_PLATFORM_GBM_KHR, gbm, NULL) : EGL_NO_DISPLAY;
+    STAGE("EGL display on the GBM platform", d != EGL_NO_DISPLAY, "gpd %p err 0x%x", (void *)gpd, eglGetError());
+    EGLint maj = 0, min = 0;
+    if (d == EGL_NO_DISPLAY || !eglInitialize(d, &maj, &min)) { STAGE("eglInitialize", 0, "err 0x%x", eglGetError()); return 1; }
+    STAGE("eglInitialize", 1, "EGL %d.%d vendor '%s'", maj, min, eglQueryString(d, EGL_VENDOR));
+    const char *ext = eglQueryString(d, EGL_EXTENSIONS);
+    printf("EGL extensions: %s\n", ext ? ext : "(null)");
+    STAGE("EGL_EXT_image_dma_buf_import", ext && strstr(ext, "EGL_EXT_image_dma_buf_import"), "");
+    STAGE("EGL_MESA_image_dma_buf_export", ext && strstr(ext, "EGL_MESA_image_dma_buf_export"), "");
+    STAGE("EGL_WL_bind_wayland_display", ext && strstr(ext, "EGL_WL_bind_wayland_display"), "");
+
+    eglBindAPI(EGL_OPENGL_ES_API);
+    EGLConfig cfg = NULL; EGLint n = 0;
+    EGLint ca[] = {EGL_SURFACE_TYPE, EGL_WINDOW_BIT, EGL_RENDERABLE_TYPE, EGL_OPENGL_ES2_BIT, EGL_RED_SIZE, 8, EGL_GREEN_SIZE, 8, EGL_BLUE_SIZE, 8, EGL_ALPHA_SIZE, 0, EGL_NONE};
+    int have_cfg = eglChooseConfig(d, ca, &cfg, 1, &n) && n >= 1;
+    STAGE("EGL config (window, XRGB)", have_cfg, "n %d err 0x%x", n, eglGetError());
+    if (!have_cfg) return 1;
+    EGLint xa[] = {EGL_CONTEXT_CLIENT_VERSION, 2, EGL_NONE};
+    EGLContext ctx = eglCreateContext(d, cfg, EGL_NO_CONTEXT, xa);
+    STAGE("eglCreateContext", ctx != EGL_NO_CONTEXT, "err 0x%x", eglGetError());
+    if (ctx == EGL_NO_CONTEXT) return 1;
+
+    struct gbm_surface *gs = gbm_surface_create(gbm, mode.hdisplay, mode.vdisplay, GBM_FORMAT_XRGB8888, GBM_BO_USE_SCANOUT | GBM_BO_USE_RENDERING);
+    STAGE("gbm_surface_create", gs != NULL, "%dx%d", mode.hdisplay, mode.vdisplay);
+    if (!gs) return 1;
+    PFNEGLCREATEPLATFORMWINDOWSURFACEEXTPROC cws = (PFNEGLCREATEPLATFORMWINDOWSURFACEEXTPROC)eglGetProcAddress("eglCreatePlatformWindowSurfaceEXT");
+    EGLSurface es = cws ? cws(d, cfg, gs, NULL) : EGL_NO_SURFACE;
+    STAGE("EGL window surface on the gbm_surface", es != EGL_NO_SURFACE, "err 0x%x", eglGetError());
+    if (es == EGL_NO_SURFACE) return 1;
+    int cur = eglMakeCurrent(d, es, es, ctx);
+    STAGE("eglMakeCurrent", cur, "err 0x%x renderer '%s'", eglGetError(), cur ? (const char *)glGetString(GL_RENDERER) : "-");
+    if (!cur) return 1;
+
+    glClearColor(0.1f, 0.4f, 0.9f, 1.0f);
+    glClear(GL_COLOR_BUFFER_BIT);
+    glFinish();
+    int sw = eglSwapBuffers(d, es);
+    STAGE("clear + eglSwapBuffers", sw, "err 0x%x", eglGetError());
+    if (!sw) return 1;
+    struct gbm_bo *bo = gbm_surface_lock_front_buffer(gs);
+    STAGE("gbm_surface_lock_front_buffer", bo != NULL, "");
+    if (!bo) return 1;
+    uint32_t handle = gbm_bo_get_handle(bo).u32, stride = gbm_bo_get_stride(bo);
+    printf("bo handle %u stride %u format 0x%x modifier 0x%llx\n", handle, stride, gbm_bo_get_format(bo), (unsigned long long)gbm_bo_get_modifier(bo));
+    uint32_t handles[4] = {handle, 0, 0, 0}, strides[4] = {stride, 0, 0, 0}, offsets[4] = {0, 0, 0, 0};
+    uint32_t fb = 0;
+    int r = drmModeAddFB2(fd, mode.hdisplay, mode.vdisplay, GBM_FORMAT_XRGB8888, handles, strides, offsets, &fb, 0);
+    STAGE("drmModeAddFB2 on the GBM bo handle", r == 0, "ret %d errno %d fb %u", r, errno, fb);
+    if (r) return 1;
+
+    if (vt >= 0) { snprintf(cmd, sizeof cmd, "inputd -A %d", vt); printf("activating VT %d\n", vt); system(cmd); sleep(2); }
+    r = drmModeSetCrtc(fd, crtc_id, fb, 0, 0, &conn->connector_id, 1, &mode);
+    STAGE("drmModeSetCrtc (a blue screen on the panel)", r == 0, "ret %d errno %d", r, errno);
+    sleep(5);
+    if (vt >= 0) { snprintf(cmd, sizeof cmd, "inputd -A %d", back); printf("switching back to VT %d\n", back); system(cmd); }
+    printf("gbmtest done: %d stage(s) failed\n", fails);
+    return fails ? 1 : 0;
+}
+CEOF
+mkdir -p "${COOKBOOK_STAGE}/usr/bin"
+${GNU_TARGET}-gcc -O1 -I"${COOKBOOK_SYSROOT}/usr/include" -I"${COOKBOOK_SYSROOT}/usr/include/libdrm" -o "${COOKBOOK_STAGE}/usr/bin/gbmtest" gbmtest.c -L"${COOKBOOK_SYSROOT}/usr/lib" -lEGL -lGLESv2 -lgbm -lglapi -lwayland-server -lwayland-client -lorbital -ldrm -lffi -lexpat -lz
+'''
