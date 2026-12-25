@@ -1,6 +1,6 @@
 diff --git a/src/gbm/backends/dri/gbm_dri.c b/src/gbm/backends/dri/gbm_dri.c
 --- a/src/gbm/backends/dri/gbm_dri.c	2026-12-25 08:28:32.126577783 -0600
-+++ b/src/gbm/backends/dri/gbm_dri.c	2026-12-25 08:28:32.139436889 -0600
++++ b/src/gbm/backends/dri/gbm_dri.c	2026-12-25 08:45:10.288509433 -0600
 @@ -38,6 +38,9 @@
  #include <sys/types.h>
  #include <unistd.h>
@@ -79,7 +79,35 @@ diff --git a/src/gbm/backends/dri/gbm_dri.c b/src/gbm/backends/dri/gbm_dri.c
        dri->image->destroyImage(bo->image);
     } else {
        gbm_dri_bo_unmap_dumb(bo);
-@@ -1237,6 +1269,8 @@
+@@ -956,6 +988,13 @@
+    dri->image->queryImage(bo->image, __DRI_IMAGE_ATTRIB_HANDLE,
+                           &bo->base.v0.handle.s32);
+ 
++   if (dri->render_fd >= 0) {
++      /* Redox: gbm_bo_get_handle() must give the handle on the KMS file (ADDFB2), not the render node's. */
++      union gbm_bo_handle kh = gbm_dri_bo_get_handle_for_plane(&bo->base, 0);
++      if (kh.s32 != -1)
++         bo->base.v0.handle = kh;
++   }
++
+    return &bo->base;
+ }
+ 
+@@ -1082,6 +1121,13 @@
+    dri->image->queryImage(bo->image, __DRI_IMAGE_ATTRIB_STRIDE,
+                           (int *) &bo->base.v0.stride);
+ 
++   if (dri->render_fd >= 0) {
++      /* Redox: gbm_bo_get_handle() must give the handle on the KMS file (ADDFB2), not the render node's. */
++      union gbm_bo_handle kh = gbm_dri_bo_get_handle_for_plane(&bo->base, 0);
++      if (kh.s32 != -1)
++         bo->base.v0.handle = kh;
++   }
++
+    return &bo->base;
+ 
+ failed:
+@@ -1237,6 +1283,8 @@
     dlclose(dri->driver);
     free(dri->driver_name);
  
@@ -88,7 +116,7 @@ diff --git a/src/gbm/backends/dri/gbm_dri.c b/src/gbm/backends/dri/gbm_dri.c
     free(dri);
  }
  
-@@ -1287,6 +1321,17 @@
+@@ -1287,6 +1335,17 @@
  
     mtx_init(&dri->mutex, mtx_plain);
  
@@ -106,7 +134,7 @@ diff --git a/src/gbm/backends/dri/gbm_dri.c b/src/gbm/backends/dri/gbm_dri.c
     force_sw = debug_get_bool_option("GBM_ALWAYS_SOFTWARE", false);
     if (!force_sw) {
        ret = dri_screen_create(dri);
-@@ -1302,6 +1347,8 @@
+@@ -1302,6 +1361,8 @@
     return &dri->base;
  
  err_dri:
