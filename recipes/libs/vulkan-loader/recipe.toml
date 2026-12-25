@@ -1,0 +1,30 @@
+[package]
+description = "Khronos Vulkan loader (libvulkan.so.1): finds ICDs in /usr/share/vulkan/icd.d"
+
+[source]
+git = "https://github.com/KhronosGroup/Vulkan-Loader"
+rev = "vulkan-sdk-1.4.363.0"
+shallow_clone = true
+patches = ["redox.patch"]
+
+[build]
+template = "custom"
+dependencies = ["vulkan-headers"]
+script = """
+DYNAMIC_INIT
+# Headless first cut: no window-system integration. ICD manifests are searched in
+# <datadir>/vulkan/icd.d (FALLBACK_DATA_DIRS) and <sysconfdir>/vulkan/icd.d.
+COOKBOOK_CMAKE_FLAGS+=(
+    -DBUILD_TESTS=OFF
+    -DBUILD_WSI_XCB_SUPPORT=OFF
+    -DBUILD_WSI_XLIB_SUPPORT=OFF
+    -DBUILD_WSI_WAYLAND_SUPPORT=OFF
+    -DBUILD_WSI_DIRECTFB_SUPPORT=OFF
+    -DUSE_GAS=ON
+    -DENABLE_WERROR=OFF
+    -DFALLBACK_DATA_DIRS=/usr/share
+    -DFALLBACK_CONFIG_DIRS=/etc
+    -DCMAKE_INSTALL_SYSCONFDIR=/etc
+)
+cookbook_cmake
+"""
