@@ -1,0 +1,12 @@
+--- a/src/util/os_misc.c
++++ b/src/util/os_misc.c
+@@ -340,6 +340,9 @@
+ 
+    free(meminfo);
+    return false;
++#elif DETECT_OS_REDOX
++   /* no MemAvailable equivalent: report the physical memory */
++   return os_get_total_physical_memory(size);
+ #elif DETECT_OS_OPENBSD || DETECT_OS_FREEBSD
+    struct rlimit rl;
+ #if DETECT_OS_OPENBSD

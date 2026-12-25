@@ -7,7 +7,7 @@ upstream = "https://gitlab.freedesktop.org/mesa/mesa"
 branch = "redox-24.0"
 rev = "9850ea1ad7d687240757ebf9a73760ceb4ba28a9"
 # libnvk includes git_sha1.h without depending on it: the first build races
-patches = ["nvk-sha1-dep.patch"]
+patches = ["nvk-sha1-dep.patch", "os-misc-redox-memory.patch"]
 
 [build]
 template = "custom"

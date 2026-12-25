@@ -1,0 +1,75 @@
+diff -ruwN source-old/xf86drm.c source/xf86drm.c
+--- source-old/xf86drm.c
++++ source/xf86drm.c
+@@ -3636,6 +3636,31 @@
+ }
+ #endif
+ 
++#if defined(__redox__)
++/*
++ * Redox: the driver of the render node for maj/min (a card node maps to its render node), by asking the daemon.
++ * Platform GPUs (Tegra: nouveau) are DRM_BUS_PLATFORM with an OF-style compatible; everything else stays PCI.
++ */
++static int redox_is_nouveau(int maj, int min)
++{
++    char path[64];
++    drmVersionPtr v;
++    int fd, r;
++
++    if (maj != DRM_MAJOR)
++        return 0;
++    snprintf(path, sizeof(path), DRM_RENDER_DEV_NAME, DRM_DIR_NAME, min >= 128 ? min : min + 128);
++    fd = open(path, O_RDWR | O_CLOEXEC);
++    if (fd < 0)
++        return 0;
++    v = drmGetVersion(fd);
++    r = v && v->name && strcmp(v->name, "nouveau") == 0;
++    drmFreeVersion(v);
++    close(fd);
++    return r;
++}
++#endif
++
+ static int drmParseSubsystemType(int maj, int min)
+ {
+ #ifdef __linux__
+@@ -3657,7 +3682,9 @@
+             return DRM_BUS_VIRTIO;
+      }
+     return subsystem_type;
+-#elif defined(__OpenBSD__) || defined(__DragonFly__) || defined(__FreeBSD__) || defined(__redox__)
++#elif defined(__redox__)
++    return redox_is_nouveau(maj, min) ? DRM_BUS_PLATFORM : DRM_BUS_PCI;
++#elif defined(__OpenBSD__) || defined(__DragonFly__) || defined(__FreeBSD__)
+     return DRM_BUS_PCI;
+ #else
+ #warning "Missing implementation of drmParseSubsystemType"
+@@ -4399,6 +4426,11 @@
+     free(name);
+ 
+     return 0;
++#elif defined(__redox__)
++    /* The only platform GPU on Redox is the Tegra194 one (nouveau). */
++    strncpy(fullname, "/gpu@17000000", DRM_PLATFORM_DEVICE_NAME_LEN);
++    fullname[DRM_PLATFORM_DEVICE_NAME_LEN - 1] = '\0';
++    return 0;
+ #else
+ #warning "Missing implementation of drmParseOFBusInfo"
+     return -EINVAL;
+@@ -4459,6 +4491,16 @@
+ 
+     free(*compatible);
+     return err;
++#elif defined(__redox__)
++    *compatible = calloc(2, sizeof(char *));
++    if (!*compatible)
++        return -ENOMEM;
++    (*compatible)[0] = strdup("nvidia,gv11b");
++    if (!(*compatible)[0]) {
++        free(*compatible);
++        return -ENOMEM;
++    }
++    return 0;
+ #else
+ #warning "Missing implementation of drmParseOFDeviceInfo"
+     return -EINVAL;
