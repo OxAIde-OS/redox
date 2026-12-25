@@ -36,7 +36,7 @@ static RESET_DEAD_KEYS: AtomicBool = AtomicBool::new(false);
 
 static XKBH: Lazy<&'static XkbCommon> = Lazy::new(xkbcommon_handle);
 static XKBCH: Lazy<&'static XkbCommonCompose> = Lazy::new(xkbcommon_compose_handle);
-#[cfg(feature = "x11")]
+#[cfg(x11_platform)]
 static XKBXH: Lazy<&'static xkb::x11::XkbCommonX11> = Lazy::new(xkbcommon_x11_handle);
 
 #[inline(always)]
@@ -95,7 +95,7 @@ impl Context {
         })
     }
 
-    #[cfg(feature = "x11")]
+    #[cfg(x11_platform)]
     pub fn from_x11_xkb(xcb: *mut xcb_connection_t) -> Result<Self, Error> {
         let result = unsafe {
             (XKBXH.xkb_x11_setup_xkb_extension)(

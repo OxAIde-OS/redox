@@ -1038,6 +1038,12 @@ fn is_main_thread() -> bool {
     unsafe { pthread_main_np() == 1 }
 }
 
+// Redox: servoshell creates the event loop on the main thread.
+#[cfg(target_os = "redox")]
+fn is_main_thread() -> bool {
+    true
+}
+
 #[cfg(target_os = "netbsd")]
 fn is_main_thread() -> bool {
     std::thread::current().name() == Some("main")
