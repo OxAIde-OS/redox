@@ -37,13 +37,7 @@ glow = "0.17"
 osmesa-sys = { version = "0.1", optional = true }
 raw-window-handle = { version = "0.6.2", features = [ "std" ] }
 
-[dev-dependencies]
-clap = "2"
-gl = "0.14"
-png = "0.17"
-rand = "0.8"
-winit = { version = "0.29.10", features = ["android-native-activity"] }
-serial_test = "3.1.0"
+# dev-dependencies removed: a winit dev-dependency pulled winit-redox into the servo workspace (OxAIde-OS/redox#12)
 
 [target.'cfg(target_os = "macos")'.dependencies]
 cgl = "0.3.2"
