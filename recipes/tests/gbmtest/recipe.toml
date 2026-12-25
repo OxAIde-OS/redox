@@ -60,18 +60,40 @@ int main(int argc, char **argv) {
         drmModeConnectorPtr c = drmModeGetConnector(fd, res->connectors[i]);
         if (c) { printf("connector %u: type %u conn %d encoder %u modes %d (%s)\n", c->connector_id, c->connector_type, c->connection, c->encoder_id, c->count_modes, c->count_modes ? c->modes[0].name : "-"); drmModeFreeConnector(c); }
     }
-    drmModeConnectorPtr conn = NULL;
-    for (int i = 0; i < res->count_connectors && !conn; i++) {
+    struct out { uint32_t conn, crtc; drmModeModeInfo mode; struct gbm_surface *gs; EGLSurface es; struct gbm_bo *bo; uint32_t fb; } outs[4];
+    int nouts = 0;
+    uint32_t used_crtcs[8] = {0}; int nused = 0;
+    for (int i = 0; i < res->count_connectors && nouts < 4; i++) {
         drmModeConnectorPtr c = drmModeGetConnector(fd, res->connectors[i]);
-        if (c && c->connection == DRM_MODE_CONNECTED && c->count_modes > 0) conn = c; else if (c) drmModeFreeConnector(c);
+        if (!c) continue;
+        if (c->connection == DRM_MODE_CONNECTED && c->count_modes > 0) {
+            uint32_t crtc = 0;
+            if (c->encoder_id) { drmModeEncoderPtr e = drmModeGetEncoder(fd, c->encoder_id); if (e) { crtc = e->crtc_id; drmModeFreeEncoder(e); } }
+            for (int u = 0; u < nused; u++) if (used_crtcs[u] == crtc) crtc = 0;
+            for (int k = 0; k < c->count_encoders && !crtc; k++) {
+                drmModeEncoderPtr e = drmModeGetEncoder(fd, c->encoders[k]);
+                if (!e) continue;
+                for (int j = 0; j < res->count_crtcs && !crtc; j++) {
+                    int busy = 0;
+                    for (int u = 0; u < nused; u++) if (used_crtcs[u] == res->crtcs[j]) busy = 1;
+                    if (!busy && (e->possible_crtcs & (1u << j))) crtc = res->crtcs[j];
+                }
+                drmModeFreeEncoder(e);
+            }
+            if (crtc && nused < 8) {
+                used_crtcs[nused++] = crtc;
+                memset(&outs[nouts], 0, sizeof outs[nouts]);
+                outs[nouts].conn = c->connector_id; outs[nouts].crtc = crtc; outs[nouts].mode = c->modes[0];
+                printf("output %d: connector %u mode %dx%d on crtc %u\n", nouts, c->connector_id, c->modes[0].hdisplay, c->modes[0].vdisplay, crtc);
+                nouts++;
+            } else printf("connector %u: connected but no free crtc\n", c->connector_id);
+        }
+        drmModeFreeConnector(c);
     }
-    STAGE("connected connector", conn != NULL, "");
-    if (!conn) return 1;
-    drmModeModeInfo mode = conn->modes[0];
-    uint32_t crtc_id = 0;
-    if (conn->encoder_id) { drmModeEncoderPtr e = drmModeGetEncoder(fd, conn->encoder_id); if (e) { crtc_id = e->crtc_id; drmModeFreeEncoder(e); } }
-    if (!crtc_id) crtc_id = res->crtcs[0];
-    printf("connector %u mode %dx%d crtc %u\n", conn->connector_id, mode.hdisplay, mode.vdisplay, crtc_id);
+    STAGE("connected outputs", nouts > 0, "%d", nouts);
+    if (!nouts) return 1;
+    uint32_t crtc_id = outs[0].crtc;
+    drmModeModeInfo mode = outs[0].mode;
 
     struct gbm_device *gbm = gbm_create_device(fd);
     STAGE("gbm_create_device", gbm != NULL, "backend '%s'", gbm ? gbm_device_get_backend_name(gbm) : "-");
@@ -117,59 +139,47 @@ int main(int argc, char **argv) {
     STAGE("eglCreateContext", ctx != EGL_NO_CONTEXT, "err 0x%x", eglGetError());
     if (ctx == EGL_NO_CONTEXT) return 1;
 
-    struct gbm_surface *gs = gbm_surface_create(gbm, mode.hdisplay, mode.vdisplay, GBM_FORMAT_XRGB8888, GBM_BO_USE_SCANOUT | GBM_BO_USE_RENDERING | (getenv("GBMTEST_TILED") ? 0 : GBM_BO_USE_LINEAR));
-    STAGE("gbm_surface_create", gs != NULL, "%dx%d", mode.hdisplay, mode.vdisplay);
-    if (!gs) return 1;
     PFNEGLCREATEPLATFORMWINDOWSURFACEEXTPROC cws = (PFNEGLCREATEPLATFORMWINDOWSURFACEEXTPROC)eglGetProcAddress("eglCreatePlatformWindowSurfaceEXT");
-    EGLSurface es = cws ? cws(d, cfg, gs, NULL) : EGL_NO_SURFACE;
-    STAGE("EGL window surface on the gbm_surface", es != EGL_NO_SURFACE, "err 0x%x", eglGetError());
-    if (es == EGL_NO_SURFACE) return 1;
-    int cur = eglMakeCurrent(d, es, es, ctx);
-    STAGE("eglMakeCurrent", cur, "err 0x%x renderer '%s'", eglGetError(), cur ? (const char *)glGetString(GL_RENDERER) : "-");
-    if (!cur) return 1;
-
-    glClearColor(0.1f, 0.4f, 0.9f, 1.0f);
-    glClear(GL_COLOR_BUFFER_BIT);
-    glFinish();
-    int sw = eglSwapBuffers(d, es);
-    STAGE("clear + eglSwapBuffers", sw, "err 0x%x", eglGetError());
-    if (!sw) return 1;
-    struct gbm_bo *bo = gbm_surface_lock_front_buffer(gs);
-    STAGE("gbm_surface_lock_front_buffer", bo != NULL, "");
-    if (!bo) return 1;
-    uint32_t handle = gbm_bo_get_handle(bo).u32, stride = gbm_bo_get_stride(bo);
-    printf("bo handle %u stride %u format 0x%x modifier 0x%llx\n", handle, stride, gbm_bo_get_format(bo), (unsigned long long)gbm_bo_get_modifier(bo));
-    uint32_t handles[4] = {handle, 0, 0, 0}, strides[4] = {stride, 0, 0, 0}, offsets[4] = {0, 0, 0, 0};
-    uint32_t fb = 0;
-    {
-        uint32_t again = gbm_bo_get_handle(bo).u32;
-        int dfd = gbm_bo_get_fd(bo);
-        uint32_t h2 = 0;
-        int pr = dfd >= 0 ? drmPrimeFDToHandle(fd, dfd, &h2) : -1;
-        printf("handles: gbm_bo_get_handle again %u; own export fd %d -> drmPrimeFDToHandle(display) ret %d errno %d handle %u\n", again, dfd, pr, errno, h2);
-        fflush(stdout);
+    static const float colors[4][3] = {{0.1f, 0.4f, 0.9f}, {0.1f, 0.8f, 0.2f}, {0.9f, 0.2f, 0.1f}, {0.9f, 0.8f, 0.1f}};
+    for (int o = 0; o < nouts; o++) {
+        struct out *op = &outs[o];
+        op->gs = gbm_surface_create(gbm, op->mode.hdisplay, op->mode.vdisplay, GBM_FORMAT_XRGB8888, GBM_BO_USE_SCANOUT | GBM_BO_USE_RENDERING | (getenv("GBMTEST_TILED") ? 0 : GBM_BO_USE_LINEAR));
+        STAGE("gbm_surface_create", op->gs != NULL, "output %d %dx%d", o, op->mode.hdisplay, op->mode.vdisplay);
+        if (!op->gs) return 1;
+        op->es = cws ? cws(d, cfg, op->gs, NULL) : EGL_NO_SURFACE;
+        STAGE("EGL window surface on the gbm_surface", op->es != EGL_NO_SURFACE, "output %d err 0x%x", o, eglGetError());
+        if (op->es == EGL_NO_SURFACE) return 1;
+        int cur = eglMakeCurrent(d, op->es, op->es, ctx);
+        STAGE("eglMakeCurrent", cur, "output %d err 0x%x renderer '%s'", o, eglGetError(), cur ? (const char *)glGetString(GL_RENDERER) : "-");
+        if (!cur) return 1;
+        glViewport(0, 0, op->mode.hdisplay, op->mode.vdisplay);
+        glClearColor(colors[o][0], colors[o][1], colors[o][2], 1.0f);
+        glClear(GL_COLOR_BUFFER_BIT);
+        glFinish();
+        int sw = eglSwapBuffers(d, op->es);
+        STAGE("clear + eglSwapBuffers", sw, "output %d err 0x%x", o, eglGetError());
+        if (!sw) return 1;
+        op->bo = gbm_surface_lock_front_buffer(op->gs);
+        STAGE("gbm_surface_lock_front_buffer", op->bo != NULL, "output %d", o);
+        if (!op->bo) return 1;
+        uint32_t handle = gbm_bo_get_handle(op->bo).u32, stride = gbm_bo_get_stride(op->bo);
+        printf("output %d bo handle %u stride %u format 0x%x modifier 0x%llx\n", o, handle, stride, gbm_bo_get_format(op->bo), (unsigned long long)gbm_bo_get_modifier(op->bo));
+        uint32_t handles[4] = {handle, 0, 0, 0}, strides[4] = {stride, 0, 0, 0}, offsets[4] = {0, 0, 0, 0};
+        int r = drmModeAddFB2(fd, op->mode.hdisplay, op->mode.vdisplay, GBM_FORMAT_XRGB8888, handles, strides, offsets, &op->fb, 0);
+        STAGE("drmModeAddFB2 on the GBM bo handle", r == 0, "output %d ret %d errno %d fb %u", o, r, errno, op->fb);
+        if (r) return 1;
     }
-    int r = drmModeAddFB2(fd, mode.hdisplay, mode.vdisplay, GBM_FORMAT_XRGB8888, handles, strides, offsets, &fb, 0);
-    STAGE("drmModeAddFB2 on the GBM bo handle", r == 0, "ret %d errno %d fb %u", r, errno, fb);
-    if (r) {
-        uint32_t fb1 = 0;
-        int r1 = drmModeAddFB(fd, mode.hdisplay, mode.vdisplay, 24, 32, stride, handle, &fb1);
-        printf("info: legacy drmModeAddFB on the same handle: ret %d errno %d fb %u\n", r1, errno, fb1);
-        for (uint32_t h = 1; h <= 12 && r; h++) {
-            uint32_t hh[4] = {h, 0, 0, 0};
-            uint32_t f2 = 0;
-            int rr = drmModeAddFB2(fd, mode.hdisplay, mode.vdisplay, GBM_FORMAT_XRGB8888, hh, strides, offsets, &f2, 0);
-            printf("info: ADDFB2 with handle %u: ret %d errno %d fb %u\n", h, rr, errno, f2);
-            if (rr == 0) { fb = f2; r = 0; printf("info: handle %u works\n", h); }
-        }
-    }
-    if (r) return 1;
 
     if (vt >= 0) { snprintf(cmd, sizeof cmd, "inputd -A %d", vt); printf("activating VT %d\n", vt); system(cmd); sleep(2); }
-    r = drmModeSetCrtc(fd, crtc_id, fb, 0, 0, &conn->connector_id, 1, &mode);
-    { drmModeCrtcPtr c = drmModeGetCrtc(fd, crtc_id); printf("after SETCRTC: crtc %u fb %u mode_valid %d\n", crtc_id, c ? c->buffer_id : 0, c ? c->mode_valid : -1); if (c) drmModeFreeCrtc(c); }
-    STAGE("drmModeSetCrtc (a blue screen on the panel)", r == 0, "ret %d errno %d", r, errno);
-    sleep(5);
+    for (int o = 0; o < nouts; o++) {
+        struct out *op = &outs[o];
+        int r = drmModeSetCrtc(fd, op->crtc, op->fb, 0, 0, &op->conn, 1, &op->mode);
+        drmModeCrtcPtr c = drmModeGetCrtc(fd, op->crtc);
+        printf("after SETCRTC: crtc %u fb %u mode_valid %d\n", op->crtc, c ? c->buffer_id : 0, c ? c->mode_valid : -1);
+        if (c) drmModeFreeCrtc(c);
+        STAGE("drmModeSetCrtc", r == 0, "output %d (colour %d) ret %d errno %d", o, o, r, errno);
+    }
+    sleep(8);
     if (vt >= 0) { snprintf(cmd, sizeof cmd, "inputd -A %d", back); printf("switching back to VT %d\n", back); system(cmd); }
     printf("gbmtest done: %d stage(s) failed\n", fails);
     return fails ? 1 : 0;
