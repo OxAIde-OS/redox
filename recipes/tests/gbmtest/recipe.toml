@@ -94,7 +94,7 @@ int main(int argc, char **argv) {
     STAGE("eglCreateContext", ctx != EGL_NO_CONTEXT, "err 0x%x", eglGetError());
     if (ctx == EGL_NO_CONTEXT) return 1;
 
-    struct gbm_surface *gs = gbm_surface_create(gbm, mode.hdisplay, mode.vdisplay, GBM_FORMAT_XRGB8888, GBM_BO_USE_SCANOUT | GBM_BO_USE_RENDERING);
+    struct gbm_surface *gs = gbm_surface_create(gbm, mode.hdisplay, mode.vdisplay, GBM_FORMAT_XRGB8888, GBM_BO_USE_SCANOUT | GBM_BO_USE_RENDERING | (getenv("GBMTEST_TILED") ? 0 : GBM_BO_USE_LINEAR));
     STAGE("gbm_surface_create", gs != NULL, "%dx%d", mode.hdisplay, mode.vdisplay);
     if (!gs) return 1;
     PFNEGLCREATEPLATFORMWINDOWSURFACEEXTPROC cws = (PFNEGLCREATEPLATFORMWINDOWSURFACEEXTPROC)eglGetProcAddress("eglCreatePlatformWindowSurfaceEXT");
