@@ -25,7 +25,7 @@ cp -v "${COOKBOOK_RECIPE}/../servo/.servobuild" "${COOKBOOK_SOURCE}/.servobuild"
 rm -rf "${COOKBOOK_SOURCE}/winit-redox"
 cp -a "${COOKBOOK_RECIPE}/../servo/winit-redox" "${COOKBOOK_SOURCE}/winit-redox"
 # [patch] entries cannot select features: make the Wayland backend a default feature of this winit copy
-sed -i 's|^default = \[|default = ["redox-wayland", |' "${COOKBOOK_SOURCE}/winit-redox/Cargo.toml"
+sed -i 's|^default = [[]|default = ["redox-wayland", |' "${COOKBOOK_SOURCE}/winit-redox/Cargo.toml"
 grep -n "^default = " "${COOKBOOK_SOURCE}/winit-redox/Cargo.toml"
 rm -rf "${COOKBOOK_SOURCE}/surfman-redox"
 cp -a "${COOKBOOK_RECIPE}/../servo/surfman-redox" "${COOKBOOK_SOURCE}/surfman-redox"
