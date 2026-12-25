@@ -26,6 +26,8 @@ rm -rf "${COOKBOOK_SOURCE}/winit-redox"
 cp -a "${COOKBOOK_RECIPE}/../servo/winit-redox" "${COOKBOOK_SOURCE}/winit-redox"
 rm -rf "${COOKBOOK_SOURCE}/surfman-redox"
 cp -a "${COOKBOOK_RECIPE}/../servo/surfman-redox" "${COOKBOOK_SOURCE}/surfman-redox"
+# the lock file matching the path surfman (kept next to the recipe so --locked still works)
+cp "${COOKBOOK_RECIPE}/Cargo.lock" "${COOKBOOK_SOURCE}/Cargo.lock"
 sed -i 's|^winit = { .*|winit = { path = "winit-redox", features = ["redox-wayland"] }|; s|^dpi = { .*|dpi = { path = "winit-redox/dpi" }|; s|^surfman = { .*|surfman = { path = "surfman-redox", features = ["sm-redox-wayland"] }|' "${COOKBOOK_SOURCE}/Cargo.toml"
 
 # jemalloc specific configuration
@@ -61,8 +63,6 @@ export CCACHE="$CC_WRAPPER"
 unset CC_WRAPPER
 export CARGO_MAKEFLAGS="-j $COOKBOOK_MAKE_JOBS"
 
-# surfman is a path dependency here: Cargo.lock changes, so no --locked
-COOKBOOK_CARGO_FLAGS=()
 COOKBOOK_CARGO_PATH="ports/servoshell" cookbook_cargo
 
 # next to the Orbital servoshell: the resources (/usr/lib/servo/resources) come with the servo package
