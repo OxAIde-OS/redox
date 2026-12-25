@@ -1,0 +1,73 @@
+[package]
+dependencies = ["mesa", "libwayland", "servo"]
+description = "Servo (servoshell) as a Wayland client: winit Wayland backend + surfman Wayland/EGL on Redox (OxAIde-OS/redox#12)"
+
+[source]
+same_as = "../servo"
+
+[build]
+template = "custom"
+dependencies = [
+    "expat",
+    "fontconfig",
+    "freetype2",
+    "libpng",
+    "mesa",
+    "zlib",
+    "libwayland",
+]
+script = """
+DYNAMIC_INIT
+
+cp -v "${COOKBOOK_RECIPE}/../servo/.servobuild" "${COOKBOOK_SOURCE}/.servobuild"
+
+# SP3: local winit (Orbital key diagnostics + has_focus fix) instead of the git fork
+rm -rf "${COOKBOOK_SOURCE}/winit-redox"
+cp -a "${COOKBOOK_RECIPE}/../servo/winit-redox" "${COOKBOOK_SOURCE}/winit-redox"
+rm -rf "${COOKBOOK_SOURCE}/surfman-redox"
+cp -a "${COOKBOOK_RECIPE}/../servo/surfman-redox" "${COOKBOOK_SOURCE}/surfman-redox"
+sed -i 's|^winit = { .*|winit = { path = "winit-redox", features = ["redox-wayland"] }|; s|^dpi = { .*|dpi = { path = "winit-redox/dpi" }|; s|^surfman = { .*|surfman = { path = "surfman-redox", features = ["sm-redox-wayland"] }|' "${COOKBOOK_SOURCE}/Cargo.toml"
+
+# jemalloc specific configuration
+export JEMALLOC_SYS_WITH_LG_PAGE=16
+
+if [[ "$REDOXER_USE_CLANG" != "1" && "$REDOXER_USE_CLANG" != "true" ]]; then
+    export CC="${GNU_TARGET}-gcc"
+    export CXX="${GNU_TARGET}-g++"
+    export HOST_CC="gcc"
+    export HOST_CXX="g++"
+else
+    export CC="${GNU_TARGET}-clang"
+    export CXX="${GNU_TARGET}-clang++ -stdlib=libstdc++"
+    export HOST_CC="clang"
+    export HOST_CXX="clang++"
+fi
+export TARGET_CC="$CC"
+export TARGET_CXX="$CXX"
+export MOZJS_FROM_SOURCE=1
+
+# to force libz-sys build.rs to do dylib link
+export LIBZ_SYS_STATIC=0
+export CFLAGS="-L${COOKBOOK_SYSROOT}/usr/lib"
+reexport_flags
+
+# pkg-config crate can only recognize one path to pkgconfig
+export PKG_CONFIG_PATH_x86_64_unknown_redox="${COOKBOOK_SYSROOT}/lib/pkgconfig"
+export PKG_CONFIG_SYSROOT_DIR_x86_64_unknown_redox="${COOKBOOK_SYSROOT}/lib/pkgconfig"
+# rsync -a -v ${COOKBOOK_SYSROOT}/usr/share/pkgconfig/*.pc ${COOKBOOK_SYSROOT}/lib/pkgconfig/
+
+#Mozjs specifics
+export CCACHE="$CC_WRAPPER"
+unset CC_WRAPPER
+export CARGO_MAKEFLAGS="-j $COOKBOOK_MAKE_JOBS"
+
+# surfman is a path dependency here: Cargo.lock changes, so no --locked
+COOKBOOK_CARGO_FLAGS=()
+COOKBOOK_CARGO_PATH="ports/servoshell" cookbook_cargo
+
+# next to the Orbital servoshell: the resources (/usr/lib/servo/resources) come with the servo package
+mkdir -p "${COOKBOOK_STAGE}/usr/lib/servo/bin"
+mv "${COOKBOOK_STAGE}/usr/bin/servoshell" "${COOKBOOK_STAGE}/usr/lib/servo/bin/servoshell-wayland"
+cp "${COOKBOOK_RECIPE}/servo-wayland.sh" "${COOKBOOK_STAGE}/usr/bin/servo-wayland"
+"""
+

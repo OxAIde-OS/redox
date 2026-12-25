@@ -18,8 +18,9 @@ fn main() {
 
         // Native displays.
         x11_platform: { all(feature = "x11", free_unix, not(redox)) },
-        wayland_platform: { all(feature = "wayland", free_unix, not(redox)) },
-        orbital_platform: { redox },
+        // feature redox-wayland: the Wayland backend instead of Orbital (OxAIde-OS/redox#12)
+        wayland_platform: { all(feature = "wayland", free_unix, any(not(redox), feature = "redox-wayland")) },
+        orbital_platform: { all(redox, not(feature = "redox-wayland")) },
     }
 
     // Winit defined cfgs.
