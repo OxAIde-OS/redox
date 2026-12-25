@@ -118,8 +118,28 @@ int main(int argc, char **argv) {
     printf("bo handle %u stride %u format 0x%x modifier 0x%llx\n", handle, stride, gbm_bo_get_format(bo), (unsigned long long)gbm_bo_get_modifier(bo));
     uint32_t handles[4] = {handle, 0, 0, 0}, strides[4] = {stride, 0, 0, 0}, offsets[4] = {0, 0, 0, 0};
     uint32_t fb = 0;
+    {
+        uint32_t again = gbm_bo_get_handle(bo).u32;
+        int dfd = gbm_bo_get_fd(bo);
+        uint32_t h2 = 0;
+        int pr = dfd >= 0 ? drmPrimeFDToHandle(fd, dfd, &h2) : -1;
+        printf("handles: gbm_bo_get_handle again %u; own export fd %d -> drmPrimeFDToHandle(display) ret %d errno %d handle %u\n", again, dfd, pr, errno, h2);
+        fflush(stdout);
+    }
     int r = drmModeAddFB2(fd, mode.hdisplay, mode.vdisplay, GBM_FORMAT_XRGB8888, handles, strides, offsets, &fb, 0);
     STAGE("drmModeAddFB2 on the GBM bo handle", r == 0, "ret %d errno %d fb %u", r, errno, fb);
+    if (r) {
+        uint32_t fb1 = 0;
+        int r1 = drmModeAddFB(fd, mode.hdisplay, mode.vdisplay, 24, 32, stride, handle, &fb1);
+        printf("info: legacy drmModeAddFB on the same handle: ret %d errno %d fb %u\n", r1, errno, fb1);
+        for (uint32_t h = 1; h <= 12 && r; h++) {
+            uint32_t hh[4] = {h, 0, 0, 0};
+            uint32_t f2 = 0;
+            int rr = drmModeAddFB2(fd, mode.hdisplay, mode.vdisplay, GBM_FORMAT_XRGB8888, hh, strides, offsets, &f2, 0);
+            printf("info: ADDFB2 with handle %u: ret %d errno %d fb %u\n", h, rr, errno, f2);
+            if (rr == 0) { fb = f2; r = 0; printf("info: handle %u works\n", h); }
+        }
+    }
     if (r) return 1;
 
     if (vt >= 0) { snprintf(cmd, sizeof cmd, "inputd -A %d", vt); printf("activating VT %d\n", vt); system(cmd); sleep(2); }
