@@ -2,7 +2,7 @@
 # jackpot51's libcosmic redox-wayland; phase 1: panel buttons (cosmic-panel-button), phase 2: clock (cosmic-applet-time without timedate/logind D-Bus).
 [source]
 git = "https://github.com/OxAIde-OS/cosmic-applets.git"
-branch = "i3-app-list"
+branch = "surface-pro3"
 
 [build]
 template = "custom"
