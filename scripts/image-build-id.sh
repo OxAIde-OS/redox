@@ -29,6 +29,11 @@ embedded() { # file marker-text
 KID=$(embedded "$CORE/kernel/target/$TARGET/stage/usr/lib/boot/kernel" "KBUILDID=")
 BID=$(embedded "$CORE/bootloader/target/$TARGET/stage/usr/lib/boot/bootloader.efi" "Bootloader build id ")
 LBID=$(embedded "$CORE/bootloader/target/$TARGET/stage/usr/lib/boot/bootloader-live.efi" "Bootloader build id ")
+# x86 also builds the BIOS bootloaders (bootloader.bios, bootloader-live.bios), again with their own ids
+BLDIR=$CORE/bootloader/target/$TARGET/stage/usr/lib/boot
+BIOSID=""; LBIOSID=""
+[ -f "$BLDIR/bootloader.bios" ] && BIOSID=$(embedded "$BLDIR/bootloader.bios" "Bootloader build id ")
+[ -f "$BLDIR/bootloader-live.bios" ] && LBIOSID=$(embedded "$BLDIR/bootloader-live.bios" "Bootloader build id ")
 # the initfs build id: the file the initfs was archived from (same install-base run)
 IID=$(cat "$CORE/base/target/$TARGET/build/initfs/etc/build-id" 2>/dev/null || echo "?")
 
@@ -61,9 +66,11 @@ printf '%s\n' "$ID" > "$BUILD/image-id"
     echo "kernel-id $KID"
     echo "bootloader-id $BID"
     echo "bootloader-live-id $LBID"
+    [ -n "$BIOSID" ] && echo "bootloader-bios-id $BIOSID"
+    [ -n "$LBIOSID" ] && echo "bootloader-live-bios-id $LBIOSID"
     echo "initfs-id $IID"
     echo "redox $short"
     for r in kernel base relibc redoxfs bootloader; do repo $r; done
     echo "'''"
 } > "$BUILD/build-id.toml"
-echo "image build id $ID (kernel $KID, bootloader $BID, live bootloader $LBID, initfs $IID)"
+echo "image build id $ID (kernel $KID, bootloader $BID, live bootloader $LBID${BIOSID:+, bios $BIOSID}${LBIOSID:+, live bios $LBIOSID}, initfs $IID)"
