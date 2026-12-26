@@ -7123,6 +7123,43 @@ index ee84f9d..73093eb 100644
 +# cosmic-comp-config with libinput optional (Redox has neither udev nor libinput); same crate as in the Redox cosmic-comp
 +[patch."https://github.com/pop-os/cosmic-comp"]
 +cosmic-comp-config = { git = "https://github.com/OxAIde-OS/cosmic-comp", rev = "7abc2764131a51b593735179606304e987c5e60e" }
+diff --git a/daemon/src/main.rs b/daemon/src/main.rs
+index 1dcd6ff..43c0ec7 100644
+--- a/daemon/src/main.rs
++++ b/daemon/src/main.rs
+@@ -13,9 +13,17 @@ fn run_as_user<F: FnOnce() -> T, T>(user: &pwd::Passwd, f: F) -> Result<T, io::E
+     // Save root HOME
+     let root_home_opt = env::var_os("HOME");
+ 
+-    // Switch to user HOME
++    // Switch to user HOME (and the XDG dirs: `dirs` resolves the home of the real uid on Redox, still root)
++    let saved_xdg: Vec<(&str, Option<std::ffi::OsString>)> = ["XDG_CONFIG_HOME", "XDG_DATA_HOME", "XDG_STATE_HOME", "XDG_CACHE_HOME"]
++        .into_iter()
++        .map(|k| (k, env::var_os(k)))
++        .collect();
+     unsafe {
+         env::set_var("HOME", &user.dir);
++        env::set_var("XDG_CONFIG_HOME", format!("{}/.config", user.dir));
++        env::set_var("XDG_DATA_HOME", format!("{}/.local/share", user.dir));
++        env::set_var("XDG_STATE_HOME", format!("{}/.local/state", user.dir));
++        env::set_var("XDG_CACHE_HOME", format!("{}/.cache", user.dir));
+     }
+ 
+     // Switch to user UID
+@@ -30,6 +38,13 @@ fn run_as_user<F: FnOnce() -> T, T>(user: &pwd::Passwd, f: F) -> Result<T, io::E
+         panic!("failed to restore root user id")
+     }
+ 
++    for (k, v) in saved_xdg {
++        match v {
++            Some(v) => unsafe { env::set_var(k, v) },
++            None => unsafe { env::remove_var(k) },
++        }
++    }
++
+     // Restore root HOME
+     match root_home_opt {
+         Some(root_home) => unsafe {
 diff --git a/src/greeter.rs b/src/greeter.rs
 index 82b1a16..7e15887 100644
 --- a/src/greeter.rs

@@ -17,3 +17,7 @@ redox_users = "0.4"
 [[bin]]
 name = "greetctl"
 path = "src/greetctl.rs"
+
+[[bin]]
+name = "euidtest"
+path = "src/euidtest.rs"
