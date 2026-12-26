@@ -17,7 +17,7 @@ data = """
 log() { echo "$@" > /scheme/debug/no-preserve; }
 log "SPAWN-TEST start"
 for r in 1 2 3; do
-    spawnstress 4 300 > /tmp/ss$r.txt 2>&1
+    spawnstress 4 300 > /tmp/ss$r.txt 2>&1; CHURN=4 spawnstress 6 300 >> /tmp/ss$r.txt 2>&1
     log "SPAWN-TEST run$r: $(cat /tmp/ss$r.txt | head -12 | tr '\\n' '|')"
 done
 log "SPAWN-TEST end"

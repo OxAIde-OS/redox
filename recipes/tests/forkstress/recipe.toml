@@ -151,9 +151,22 @@ cat > spawnstress.c <<'CEOF'
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
+#include <sys/socket.h>
 #include <sys/wait.h>
 #include <unistd.h>
 
+static volatile int stopchurn;
+static int sockfd = -1;
+static void *churn(void *a) {
+    (void)a;
+    while (!stopchurn) {
+        int fd = open("/scheme/null", O_RDONLY);
+        if (fd >= 0) { int d = dup(fd); if (d >= 0) close(d); close(fd); }
+        int sv[2];
+        if (socketpair(AF_UNIX, SOCK_STREAM, 0, sv) == 0) { close(sv[0]); close(sv[1]); }
+    }
+    return 0;
+}
 static int nit = 200;
 static const char *prog = "/usr/bin/forkstress";
 static pthread_mutex_t lk = PTHREAD_MUTEX_INITIALIZER;
@@ -175,7 +188,9 @@ static void *worker(void *a) {
         pid_t pid = fork();
         if (pid == 0) {
             int e = 0;
-            if (dup2(in[0], 0) < 0) e = errno;
+            if (sockfd >= 0) { int f = fcntl(sockfd, F_GETFD); if (f < 0 || fcntl(sockfd, F_SETFD, f & ~FD_CLOEXEC) < 0) e = errno; }
+            if (e) {}
+            else if (dup2(in[0], 0) < 0) e = errno;
             else if (dup2(out[1], 1) < 0) e = errno;
             else if (dup2(err[1], 2) < 0) e = errno;
             if (e) { int s = 1; (void)!write(ep[1], &s, 4); (void)!write(ep[1], &e, 4); _exit(1); }
@@ -186,6 +201,7 @@ static void *worker(void *a) {
         }
         if (pid < 0) { fail(tid, "fork", errno); }
         close(in[0]); close(out[1]); close(err[1]); close(ep[1]);
+        fcntl(out[0], F_SETFL, O_NONBLOCK); fcntl(err[0], F_SETFL, O_NONBLOCK); fcntl(in[1], F_SETFL, O_NONBLOCK);
         if (pid > 0) {
             int msg[2] = {0, 0};
             ssize_t n = read(ep[0], msg, 8);
@@ -201,9 +217,15 @@ int main(int argc, char **argv) {
     int nt = argc > 1 ? atoi(argv[1]) : 3;
     if (argc > 2) nit = atoi(argv[2]);
     if (argc > 3) prog = argv[3];
-    pthread_t t[16];
+    pthread_t t[16], c[4];
+    int sv0[2];
+    if (socketpair(AF_UNIX, SOCK_STREAM, 0, sv0) == 0) sockfd = sv0[1]; // CLOEXEC-less fd kept open, like the applet socket
+    int nc = getenv("CHURN") ? atoi(getenv("CHURN")) : 2;
+    for (int i = 0; i < nc; i++) pthread_create(&c[i], 0, churn, 0);
     for (int i = 0; i < nt; i++) pthread_create(&t[i], 0, worker, (void *)(size_t)(i + 1));
     for (int i = 0; i < nt; i++) pthread_join(t[i], 0);
+    stopchurn = 1;
+    for (int i = 0; i < nc; i++) pthread_join(c[i], 0);
     printf("spawnstress: threads=%d ok=%d fail=%d\n", nt, total_ok, total_fail);
     return total_fail != 0;
 }
