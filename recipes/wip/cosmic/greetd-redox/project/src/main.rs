@@ -133,6 +133,25 @@ fn main() {
                     let _ = std::fs::create_dir_all(&runtime);
                     let _ = std::os::unix::fs::chown(&runtime, Some(a.uid), Some(a.gid));
                     let _ = std::fs::set_permissions(&runtime, std::fs::Permissions::from_mode(0o700));
+                    // XDG dirs of the greeter user (the parent's, e.g. root's, would be inherited otherwise and not writable)
+                    let dirs = [
+                        ("XDG_CONFIG_HOME", format!("{}/.config", a.home)),
+                        ("XDG_DATA_HOME", format!("{}/.local/share", a.home)),
+                        ("XDG_CACHE_HOME", format!("{}/.cache", a.home)),
+                        ("XDG_STATE_HOME", format!("{}/.local/state", a.home)),
+                    ];
+                    let _ = std::fs::create_dir_all(&a.home);
+                    let _ = std::os::unix::fs::chown(&a.home, Some(a.uid), Some(a.gid));
+                    for (key, dir) in &dirs {
+                        let mut path = std::path::PathBuf::new();
+                        for part in std::path::Path::new(dir).strip_prefix(&a.home).unwrap().components() {
+                            path.push(part);
+                            let full = std::path::Path::new(&a.home).join(&path);
+                            let _ = std::fs::create_dir_all(&full);
+                            let _ = std::os::unix::fs::chown(&full, Some(a.uid), Some(a.gid));
+                        }
+                        gcmd.env(key, dir);
+                    }
                     gcmd.uid(a.uid).gid(a.gid).current_dir(&a.home).env("HOME", &a.home).env("USER", &a.user)
                         .env("XDG_RUNTIME_DIR", &runtime);
                     // the socket must be reachable by the greeter user
