@@ -8,7 +8,6 @@ filesystem_size = 256
 bash = {}
 forkstress = "local"
 relibc = "source"
-kernel = "source"
 
 [[files]]
 path = "/usr/bin/spawn-test"
@@ -29,9 +28,8 @@ path = "/usr/lib/init.d/97_spawn_test.service"
 data = """
 [unit]
 description = "spawn stress"
-requires_weak = ["10_net.target"]
 
 [service]
 cmd = "/usr/bin/spawn-test"
-type = "oneshot"
+type = "oneshot_async"
 """
