@@ -30,11 +30,13 @@ pub struct Conn<'a> {
     auth: &'a dyn Auth,
     state: State,
     pending: &'a Mutex<Option<PendingSession>>,
+    /// Accounts with an empty password log in without a prompt (`--autologin-blank`); by default they get the prompt too.
+    skip_blank: bool,
 }
 
 impl<'a> Conn<'a> {
-    pub fn new(auth: &'a dyn Auth, pending: &'a Mutex<Option<PendingSession>>) -> Self {
-        Conn { auth, state: State::Idle, pending }
+    pub fn new(auth: &'a dyn Auth, pending: &'a Mutex<Option<PendingSession>>, skip_blank: bool) -> Self {
+        Conn { auth, state: State::Idle, pending, skip_blank }
     }
 
     pub fn handle(&mut self, req: Request) -> Response {
@@ -44,7 +46,7 @@ impl<'a> Conn<'a> {
                     return err(ErrorType::Error, "a session is already being created");
                 }
                 match self.auth.lookup(&username) {
-                    Some(l) if l.blank_password => {
+                    Some(l) if l.blank_password && self.skip_blank => {
                         self.state = State::Authenticated(username);
                         Response::Success
                     }
@@ -91,8 +93,13 @@ impl<'a> Conn<'a> {
 }
 
 /// Serve one client until it closes the connection.
-pub fn serve<S: Read + Write>(mut stream: S, auth: &dyn Auth, pending: &Mutex<Option<PendingSession>>) {
-    let mut conn = Conn::new(auth, pending);
+pub fn serve<S: Read + Write>(
+    mut stream: S,
+    auth: &dyn Auth,
+    pending: &Mutex<Option<PendingSession>>,
+    skip_blank: bool,
+) {
+    let mut conn = Conn::new(auth, pending, skip_blank);
     loop {
         match read_request(&mut stream) {
             Ok(Some(req)) => {
@@ -129,8 +136,12 @@ mod tests {
     }
 
     fn run(reqs: Vec<Request>) -> (Vec<Response>, Option<PendingSession>) {
+        run_with(reqs, false)
+    }
+
+    fn run_with(reqs: Vec<Request>, skip_blank: bool) -> (Vec<Response>, Option<PendingSession>) {
         let pending = Mutex::new(None);
-        let mut c = Conn::new(&Fake, &pending);
+        let mut c = Conn::new(&Fake, &pending, skip_blank);
         let out = reqs.into_iter().map(|r| c.handle(r)).collect();
         let p = pending.lock().unwrap().clone();
         (out, p)
@@ -169,13 +180,19 @@ mod tests {
 
     #[test]
     fn blank_password_skips_the_prompt_and_cancel_resets() {
-        let (out, p) = run(vec![
+        let (out, p) = run_with(vec![
             Request::CreateSession { username: "guest".into() },
             Request::StartSession { cmd: vec!["x".into()], env: vec![] },
             Request::CancelSession,
-        ]);
+        ], true);
         assert_eq!(out[0], Response::Success);
         assert_eq!(out[1], Response::Success);
         assert!(p.is_none());
+    }
+
+    #[test]
+    fn blank_password_gets_the_prompt_by_default() {
+        let (out, _) = run(vec![Request::CreateSession { username: "guest".into() }]);
+        assert!(matches!(out[0], Response::AuthMessage { .. }));
     }
 }

@@ -1,7 +1,7 @@
 //! greetd for Redox: the greetd IPC protocol over a unix socket, authentication through redox_users.
 //! Own implementation (written from the protocol description). Usage:
 //!
-//!     greetd [--socket PATH] [--greeter-user NAME] -- GREETER-COMMAND [ARGS...]
+//!     greetd [--socket PATH] [--greeter-user NAME] [--autologin-blank] -- GREETER-COMMAND [ARGS...]
 //!
 //! It starts the greeter with GREETD_SOCK set, serves its requests, and when the greeter exits after a
 //! successful start_session it starts that session as the user, waits for it and starts the greeter again.
@@ -78,16 +78,18 @@ fn main() {
     let mut args = std::env::args().skip(1);
     let mut greeter: Vec<String> = Vec::new();
     let mut greeter_user: Option<String> = None;
+    let mut autologin_blank = false;
     while let Some(a) = args.next() {
         match a.as_str() {
             "--socket" => socket = args.next().expect("greetd: --socket needs a path"),
+            "--autologin-blank" => autologin_blank = true,
             "--greeter-user" => greeter_user = Some(args.next().expect("greetd: --greeter-user needs a name")),
             "--" => {
                 greeter = args.by_ref().collect();
                 break;
             }
             _ => {
-                eprintln!("usage: greetd [--socket PATH] [--greeter-user NAME] -- GREETER-COMMAND [ARGS...]");
+                eprintln!("usage: greetd [--socket PATH] [--greeter-user NAME] [--autologin-blank] -- GREETER-COMMAND [ARGS...]");
                 std::process::exit(2);
             }
         }
@@ -113,7 +115,7 @@ fn main() {
             for stream in listener.incoming() {
                 let Ok(stream) = stream else { continue };
                 let (auth, pending) = (auth.clone(), pending.clone());
-                std::thread::spawn(move || conn::serve(stream, &*auth, &pending));
+                std::thread::spawn(move || conn::serve(stream, &*auth, &pending, autologin_blank));
             }
         });
     }
