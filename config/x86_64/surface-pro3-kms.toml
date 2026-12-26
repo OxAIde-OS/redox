@@ -1,0 +1,214 @@
+# SP3 image with the COSMIC greeter instead of Orbital (OxAIde-OS/redox#13): greetd (own implementation, greetd
+# IPC protocol) starts cosmic-comp + cosmic-greeter on the KMS backend at boot, the greeter runs as the 'cosmic-greeter'
+# user, and a successful login starts the user's COSMIC session on the KMS backend (/usr/bin/sp3-kms-session).
+# Orbital is not started (its init file is emptied). Build: CONFIG_NAME=surface-pro3-kms.
+include = ["surface-pro3.toml"]
+
+[packages]
+dbus = "source"
+greetd-redox = "source"
+cosmic-greeter = "source"
+
+[users.messagebus]
+password = ""
+uid = 75
+gid = 75
+# not /var/empty: the installer chowns each home to its user, and sshd needs /var/empty root-owned
+home = "/var/lib/dbus"
+shell = "/usr/bin/false"
+
+[users.cosmic-greeter]
+password = ""
+uid = 77
+gid = 77
+home = "/var/lib/cosmic-greeter"
+shell = "/usr/bin/false"
+
+# Orbital off: greetd starts the session.
+[[files]]
+path = "/usr/lib/init.d/20_orbital"
+data = ""
+
+# The boot console is VT 2 (Orbital normally takes the display); the greeter's comp then takes its own VT
+# (COSMIC_ACTIVATE_VT). Must run before the greeter.
+[[files]]
+path = "/usr/lib/init.d/32_console_switch.service"
+data = """
+[unit]
+description = "Show the text console on VT 2 before the greeter starts"
+requires_weak = [
+    "30_console.target",
+]
+
+[service]
+cmd = "inputd"
+args = ["-A", "2"]
+type = "oneshot"
+"""
+
+[[files]]
+path = "/usr/lib/init.d/25_greetd.service"
+data = """
+[unit]
+description = "COSMIC greeter (greetd), only with /etc/greetd.enable"
+requires_weak = [
+    "10_net.target",
+    "32_console_switch.service",
+]
+
+[service]
+cmd = "/usr/bin/bash"
+args = ["-c", "[ -e /etc/greetd.enable ] && exec /usr/bin/cosmic-greeter-test; exit 0"]
+type = "oneshot_async"
+"""
+
+# touch/remove /etc/greetd.enable to turn the greeter on/off (on by default in this config)
+[[files]]
+path = "/etc/greetd.enable"
+data = ""
+
+[[files]]
+path = "/etc/dbus-1/redox-system.conf"
+data = '''
+<!DOCTYPE busconfig PUBLIC "-//freedesktop//DTD D-Bus Bus Configuration 1.0//EN" "http://www.freedesktop.org/standards/dbus/1.0/busconfig.dtd">
+<busconfig>
+  <type>system</type>
+  <listen>unix:path=/tmp/dbus-system/socket</listen>
+  <auth>EXTERNAL</auth>
+  <policy context="default">
+    <allow user="*"/>
+    <allow own="*"/>
+    <allow send_destination="*"/>
+    <allow send_type="method_call"/>
+    <allow receive_sender="*"/>
+    <allow receive_type="method_return"/>
+    <allow receive_type="error"/>
+    <allow receive_type="signal"/>
+  </policy>
+</busconfig>
+'''
+
+[[files]]
+path = "/usr/share/wayland-sessions/cosmic.desktop"
+data = '''
+[Desktop Entry]
+Name=COSMIC
+Comment=COSMIC on KMS
+Exec=/usr/bin/sp3-kms-session
+Type=Application
+DesktopNames=COSMIC
+'''
+
+[[files]]
+path = "/usr/bin/cosmic-greeter-test"
+mode = 0o755
+data = '''
+#!/usr/bin/env bash
+# Start by hand: the D-Bus system bus, cosmic-greeter-daemon and greetd running
+# `cosmic-comp cosmic-greeter` (the greeter on KMS). Logs in /scheme/shm/greeter-*.log.
+# Usage (as root, on a text VT): cosmic-greeter-test      stop: cosmic-greeter-test stop
+export HOME=${HOME:-/root}
+D=/tmp/dbus-system
+LP=/scheme/shm/greeter-
+if [ "$1" = stop ]; then
+    # greetd first (it SIGTERMs the greeter or session it runs), then whatever session comp is still around
+    for f in $D/greetd.pid $D/daemon.pid $D/bus.pid; do [ -f $f ] && kill $(cat $f) 2>/dev/null; done
+    for f in /tmp/xdg-run-*/kms-comp.pid; do
+        [ -f $f ] && kill $(cat $f) 2>/dev/null
+        d=${f%/kms-comp.pid}
+        [ -f $d/session.pids ] && while read -r p; do kill $p 2>/dev/null; done < $d/session.pids
+    done
+    exit 0
+fi
+mkdir -p $D
+export DBUS_SYSTEM_BUS_ADDRESS=unix:path=$D/socket
+rm -f $D/socket
+dbus-daemon --config-file=/etc/dbus-1/redox-system.conf --nofork --nopidfile >${LP}bus.log 2>&1 &
+echo $! > $D/bus.pid
+for ((i=0; i<20; i++)); do [ -S $D/socket ] && break; sleep 1; done
+[ -S $D/socket ] && chmod 666 $D/socket
+[ -S $D/socket ] || { echo "greeter-test: no bus socket, see ${LP}bus.log"; exit 1; }
+RUST_LOG=info cosmic-greeter-daemon >${LP}daemon.log 2>&1 &
+echo $! > $D/daemon.pid
+# KMS comp environment (as sp3-kms-session)
+export RUST_BACKTRACE=1 RUST_LOG=warn XCURSOR_THEME=Pop
+export XDG_RUNTIME_DIR=/tmp/xdg-run-0
+mkdir -p $XDG_RUNTIME_DIR; chmod 700 $XDG_RUNTIME_DIR
+export XDG_CONFIG_HOME=$HOME/.config XDG_DATA_HOME=$HOME/.local/share XDG_CACHE_HOME=$HOME/.cache XDG_STATE_HOME=$HOME/.local/state
+export XDG_CONFIG_DIRS=/etc/xdg XDG_DATA_DIRS=/usr/local/share:/usr/share
+[ -d /usr/lib/gbm-try ] && export LD_LIBRARY_PATH=/usr/lib/gbm-try
+export COSMIC_ACTIVATE_VT=1
+export COSMIC_DISABLE_XWAYLAND=1 COSMIC_BACKEND=kms COSMIC_CLIENT_MESA_DRIVER=swrast
+KMS_DRV=crocus
+[ -r /etc/sp3-kms-driver ] && read -r KMS_DRV < /etc/sp3-kms-driver
+export MESA_LOADER_DRIVER_OVERRIDE=$KMS_DRV
+rm -f /tmp/greetd.sock
+# Run the greeter as its own account when it exists (add-messagebus.sh creates 'cosmic-greeter'), else as root.
+GU=
+while IFS= read -r l; do [ "${l%%;*}" = cosmic-greeter ] && GU="--greeter-user cosmic-greeter"; done < /etc/passwd
+greetd --socket /tmp/greetd.sock $GU -- /usr/bin/cosmic-comp cosmic-greeter >${LP}greetd.log 2>&1 &
+echo $! > $D/greetd.pid
+echo "greeter-test: bus, daemon, greetd started (logs ${LP}*.log); comp VT: grep 'input consumer on VT' in the comp output (greetd.log)"
+'''
+
+[[files]]
+path = "/usr/bin/sp3-kms-session"
+mode = 0o755
+data = '''
+#!/usr/bin/env bash
+# COSMIC session on the KMS backend (no Orbital): cosmic-comp runs on its own VT and starts
+# /usr/bin/wayland-session (cosmic-bg + cosmic-panel) like sp3-session does under Orbital.
+# Start it from ssh as the session user (not from the Orbital session). Usage:
+#   sp3-kms-session [comp-binary]        (default cosmic-comp)
+# It prints the VT of the comp from the log; show it with 'inputd -A <vt>', back with 'inputd -A 5'.
+# Stop it: kill $(cat $XDG_RUNTIME_DIR/kms-comp.pid) (the comp's children end with it; cosmic-panel/cosmic-bg PIDs
+# are in $XDG_RUNTIME_DIR/session.pids).
+COMP=${1:-cosmic-comp}
+: "${HOME:=/root}"
+export HOME
+UID_=$(id -u 2>/dev/null || echo 1000)
+export RUST_BACKTRACE=1
+export RUST_LOG=warn
+export XCURSOR_THEME=Pop
+export XDG_RUNTIME_DIR=/tmp/xdg-run-$UID_
+export XDG_CONFIG_HOME=$HOME/.config
+export XDG_DATA_HOME=$HOME/.local/share
+export XDG_CACHE_HOME=$HOME/.cache
+export XDG_STATE_HOME=$HOME/.local/state
+export XDG_CONFIG_DIRS=/etc/xdg
+export XDG_DATA_DIRS=/usr/local/share:/usr/share
+export COSMIC_DISABLE_XWAYLAND=1
+export COSMIC_BACKEND=kms
+export COSMIC_ACTIVATE_VT=1
+# LLVM-free Mesa drivers, as in the Orbital session
+# Mesa driver: crocus (Haswell, the SP3) unless /etc/sp3-kms-driver names another (iris on Alder Lake VMs)
+KMS_DRV=crocus
+[ -r /etc/sp3-kms-driver ] && read -r KMS_DRV < /etc/sp3-kms-driver
+if [ "$KMS_DRV" = crocus ] && [ ! -e /etc/cosmic-llvm-dri.enable ] && [ -d /usr/lib/dri-nollvm ]; then export LIBGL_DRIVERS_PATH=/usr/lib/dri-nollvm; fi
+# clients get swrast over wl_shm (as in sp3-session) once the comp's EGL is up
+export COSMIC_CLIENT_MESA_DRIVER=swrast
+# per-app GBM/libdrm patched for the display file (redox#11) until the system-wide swap
+[ -d /usr/lib/gbm-try ] && export LD_LIBRARY_PATH=/usr/lib/gbm-try
+mkdir -p "$XDG_RUNTIME_DIR" "$XDG_CONFIG_HOME" "$XDG_DATA_HOME" "$XDG_CACHE_HOME" "$XDG_STATE_HOME"
+chmod 700 "$XDG_RUNTIME_DIR" 2>/dev/null
+glib-compile-schemas /usr/share/glib-2.0/schemas/ 2>/dev/null
+LOGD=$XDG_RUNTIME_DIR
+LP=/scheme/shm/kms-
+export SP3_LOGP=$LP
+BGD=$XDG_CONFIG_HOME/cosmic/com.system76.CosmicBackground/v1
+if ! grep -q 'Single((' $BGD/all 2>/dev/null; then
+    mkdir -p $BGD
+    echo '(output: "all", source: Color(Single((0.10, 0.16, 0.26))), filter_by_theme: false, rotation_frequency: 3600)' > $BGD/all
+    echo 'true' > $BGD/same-on-all
+fi
+rm -f $LOGD/logout.flag $LOGD/session.pids
+MESA_LOADER_DRIVER_OVERRIDE=$KMS_DRV $COMP wayland-session >${LP}comp.log 2>&1 &
+COMPPID=$!
+echo $COMPPID > $LOGD/kms-comp.pid
+echo "comp pid $COMPPID ; log ${LP}comp.log (look for 'input consumer on VT')"
+# greetd stops a session with SIGTERM (cosmic-greeter-test stop): take the comp and the helpers down with this script
+trap 'kill $COMPPID 2>/dev/null; if [ -f $LOGD/session.pids ]; then while read -r p; do kill $p 2>/dev/null; done < $LOGD/session.pids; fi; rm -f $LOGD/kms-comp.pid $LOGD/session.pids; exit 0' TERM INT HUP
+wait $COMPPID
+# no stale pid files (a recycled pid must never be killed by 'cosmic-greeter-test stop')
+rm -f $LOGD/kms-comp.pid $LOGD/session.pids
+'''
