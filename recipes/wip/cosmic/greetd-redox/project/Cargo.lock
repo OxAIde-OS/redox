@@ -64,6 +64,7 @@ dependencies = [
 name = "greetd-redox"
 version = "0.1.0"
 dependencies = [
+ "libc",
  "redox_users",
  "serde",
  "serde_json",

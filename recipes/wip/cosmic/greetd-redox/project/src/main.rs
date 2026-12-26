@@ -14,6 +14,7 @@ use std::os::unix::fs::PermissionsExt;
 use std::os::unix::net::UnixListener;
 use std::os::unix::process::CommandExt;
 use std::process::{Child, Command};
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
@@ -21,6 +22,26 @@ use auth::{Auth, RedoxUsers};
 use conn::PendingSession;
 
 const DEFAULT_SOCKET: &str = "/tmp/greetd.sock";
+
+static STOP: AtomicBool = AtomicBool::new(false);
+
+extern "C" fn on_term(_sig: libc::c_int) {
+    STOP.store(true, Ordering::SeqCst);
+}
+
+/// Wait for a child, polling so that a SIGTERM/SIGINT to greetd can stop it (the greeter's own children end with it).
+fn wait_or_stop(child: &mut Child) -> std::io::Result<std::process::ExitStatus> {
+    loop {
+        if let Some(st) = child.try_wait()? {
+            return Ok(st);
+        }
+        if STOP.load(Ordering::SeqCst) {
+            let _ = child.kill();
+            return child.wait();
+        }
+        std::thread::sleep(Duration::from_millis(200));
+    }
+}
 
 fn start_session(s: &PendingSession) -> std::io::Result<Child> {
     let acct = auth::account(&s.user)
@@ -56,15 +77,17 @@ fn main() {
     let mut socket = DEFAULT_SOCKET.to_string();
     let mut args = std::env::args().skip(1);
     let mut greeter: Vec<String> = Vec::new();
+    let mut greeter_user: Option<String> = None;
     while let Some(a) = args.next() {
         match a.as_str() {
             "--socket" => socket = args.next().expect("greetd: --socket needs a path"),
+            "--greeter-user" => greeter_user = Some(args.next().expect("greetd: --greeter-user needs a name")),
             "--" => {
                 greeter = args.by_ref().collect();
                 break;
             }
             _ => {
-                eprintln!("usage: greetd [--socket PATH] -- GREETER-COMMAND [ARGS...]");
+                eprintln!("usage: greetd [--socket PATH] [--greeter-user NAME] -- GREETER-COMMAND [ARGS...]");
                 std::process::exit(2);
             }
         }
@@ -74,6 +97,10 @@ fn main() {
         std::process::exit(2);
     }
 
+    unsafe {
+        libc::signal(libc::SIGTERM, on_term as extern "C" fn(libc::c_int) as libc::sighandler_t);
+        libc::signal(libc::SIGINT, on_term as extern "C" fn(libc::c_int) as libc::sighandler_t);
+    }
     let _ = std::fs::remove_file(&socket);
     let listener = UnixListener::bind(&socket).unwrap_or_else(|e| panic!("greetd: binding {socket}: {e}"));
     let _ = std::fs::set_permissions(&socket, std::fs::Permissions::from_mode(0o600));
@@ -91,13 +118,30 @@ fn main() {
         });
     }
 
-    loop {
+    while !STOP.load(Ordering::SeqCst) {
         *pending.lock().unwrap() = None;
         eprintln!("greetd: starting the greeter {:?}", greeter);
         let started = std::time::Instant::now();
-        match Command::new(&greeter[0]).args(&greeter[1..]).env("GREETD_SOCK", &socket).spawn() {
+        let mut gcmd = Command::new(&greeter[0]);
+        gcmd.args(&greeter[1..]).env("GREETD_SOCK", &socket);
+        if let Some(name) = &greeter_user {
+            match auth::account(name) {
+                Some(a) => {
+                    let runtime = format!("/tmp/xdg-run-{}", a.uid);
+                    let _ = std::fs::create_dir_all(&runtime);
+                    let _ = std::os::unix::fs::chown(&runtime, Some(a.uid), Some(a.gid));
+                    let _ = std::fs::set_permissions(&runtime, std::fs::Permissions::from_mode(0o700));
+                    gcmd.uid(a.uid).gid(a.gid).current_dir(&a.home).env("HOME", &a.home).env("USER", &a.user)
+                        .env("XDG_RUNTIME_DIR", &runtime);
+                    // the socket must be reachable by the greeter user
+                    let _ = std::os::unix::fs::chown(&socket, Some(a.uid), Some(a.gid));
+                }
+                None => eprintln!("greetd: greeter user {name} does not exist, running the greeter as the current user"),
+            }
+        }
+        match gcmd.spawn() {
             Ok(mut child) => {
-                let status = child.wait();
+                let status = wait_or_stop(&mut child);
                 eprintln!("greetd: the greeter ended: {status:?}");
             }
             Err(e) => eprintln!("greetd: cannot start the greeter: {e}"),
@@ -108,7 +152,7 @@ fn main() {
                 eprintln!("greetd: starting the session of {}: {:?}", s.user, s.cmd);
                 match start_session(&s) {
                     Ok(mut child) => {
-                        let status = child.wait();
+                        let status = wait_or_stop(&mut child);
                         eprintln!("greetd: the session of {} ended: {status:?}", s.user);
                     }
                     Err(e) => eprintln!("greetd: cannot start the session: {e}"),
