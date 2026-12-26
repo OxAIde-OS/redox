@@ -223,6 +223,8 @@ end_session() {
         pid=$1
         case "$pid" in ''|*[!0-9]*) continue ;; esac
         [ "$pid" = "$$" ] && continue
+        # field 2 of `ps` is the EUID: only this session's own user (a root-run session must not touch other users)
+        [ "$2" = "$UID_" ] || continue
         for w in "$@"; do
             b=${w##*/}
             case "$NAMES" in *" $b "*) kill $pid 2>/dev/null; break ;; esac
