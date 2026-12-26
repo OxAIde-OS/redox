@@ -8,6 +8,7 @@ filesystem_size = 256
 bash = {}
 forkstress = "local"
 relibc = "source"
+kernel = "source"
 
 [[files]]
 path = "/usr/bin/spawn-test"
