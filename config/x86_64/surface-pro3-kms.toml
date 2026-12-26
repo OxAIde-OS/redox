@@ -206,9 +206,31 @@ MESA_LOADER_DRIVER_OVERRIDE=$KMS_DRV $COMP wayland-session >${LP}comp.log 2>&1 &
 COMPPID=$!
 echo $COMPPID > $LOGD/kms-comp.pid
 echo "comp pid $COMPPID ; log ${LP}comp.log (look for 'input consumer on VT')"
-# greetd stops a session with SIGTERM (cosmic-greeter-test stop): take the comp and the helpers down with this script
-trap 'kill $COMPPID 2>/dev/null; if [ -f $LOGD/session.pids ]; then while read -r p; do kill $p 2>/dev/null; done < $LOGD/session.pids; fi; rm -f $LOGD/kms-comp.pid $LOGD/session.pids; exit 0' TERM INT HUP
+# End the whole session: the comp, the helpers in session.pids, and the processes they started (the panel's applets and
+# the apps outlive the comp otherwise: a stale panel from an earlier session hid the launcher button of the next one).
+# Used when the comp exits (logout) and on SIGTERM (greetd stops the session: cosmic-greeter-test stop).
+end_session() {
+    kill $COMPPID 2>/dev/null
+    if [ -f $LOGD/session.pids ]; then
+        while read -r p; do kill $p 2>/dev/null; done < $LOGD/session.pids
+    fi
+    [ -f $LOGD/sp3-launcher.pid ] && kill $(cat $LOGD/sp3-launcher.pid) 2>/dev/null
+    # by exact process name (first numeric field of `ps` = pid, never a pattern match)
+    local NAMES=" cosmic-panel-button cosmic-applet-time cosmic-app-list cosmic-panel cosmic-bg cosmic-app-library cosmic-term cosmic-files cosmic-edit servoshell servoshell-wayland servo sp3-launcher wayland-session "
+    local line pid w b
+    ps 2>/dev/null | while IFS= read -r line; do
+        set -- $line
+        pid=$1
+        case "$pid" in ''|*[!0-9]*) continue ;; esac
+        [ "$pid" = "$$" ] && continue
+        for w in "$@"; do
+            b=${w##*/}
+            case "$NAMES" in *" $b "*) kill $pid 2>/dev/null; break ;; esac
+        done
+    done
+    rm -f $LOGD/kms-comp.pid $LOGD/session.pids $LOGD/sp3-launcher.pid
+}
+trap 'end_session; exit 0' TERM INT HUP
 wait $COMPPID
-# no stale pid files (a recycled pid must never be killed by 'cosmic-greeter-test stop')
-rm -f $LOGD/kms-comp.pid $LOGD/session.pids
+end_session
 '''
