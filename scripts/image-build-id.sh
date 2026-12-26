@@ -37,6 +37,19 @@ BIOSID=""; LBIOSID=""
 # the initfs build id: the file the initfs was archived from (same install-base run)
 IID=$(cat "$CORE/base/target/$TARGET/build/initfs/etc/build-id" 2>/dev/null || echo "?")
 
+# An ID starts with the commit the part was built from. If it is not the commit now checked out, the binary was not
+# rebuilt (or its build script did not run again) and the ID is stale: stop instead of recording it.
+for pair in "kernel:$KID" "bootloader:$BID" "base:$IID"; do
+    name=${pair%%:*}; id=${pair#*:}
+    d=$CORE/$name/source
+    [ "$id" = "?" ] || [ -e "$d/.git" ] || continue
+    want=$(git -C "$d" rev-parse --short=8 HEAD 2>/dev/null) || continue
+    if [ "$id" != "?" ] && [ "${id%%-*}" != "$want" ] && [ "${id%%-*}" != nogit ] && [ -z "${BUILD_ID_NO_STALE_CHECK:-}" ]; then
+        echo "image-build-id: the $name build id $id is from commit ${id%%-*}, the source is at $want: stale (rebuild the recipe, e.g. make r.$name; BUILD_ID_NO_STALE_CHECK=1 skips this)" >&2
+        exit 1
+    fi
+done
+
 repo() { # name
     d=$CORE/$1/source
     [ -e "$d/.git" ] || { echo "$1 ?"; return; }
