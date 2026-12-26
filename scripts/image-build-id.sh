@@ -19,23 +19,28 @@ uuid=$(cat /proc/sys/kernel/random/uuid 2>/dev/null || uuidgen)
 ID="$short-$uuid"
 DATE=$(date -u +%Y-%m-%dT%H:%M:%SZ)
 
-# ID embedded as a plain string in a staged file: <8 hex or nogit>-<uuid>, found after a marker text
+# The IDs are read from what the installer will pack into the image: the cooked packages (repo/<target>/*.pkgar),
+# not from the recipes' stage directories. `make harddrive.img` alone does not cook the recipes again, so the stage
+# directories can hold a newer build than the packages (OxAIde-OS/redox#14).
 IDRE='\(nogit\|[0-9a-f]\{8\}\)-[0-9a-f]\{8\}-[0-9a-f]\{4\}-[0-9a-f]\{4\}-[0-9a-f]\{4\}-[0-9a-f]\{12\}'
-embedded() { # file marker-text
-    [ -f "$1" ] || { echo "?"; return; }
-    v=$(grep -a -o "$2$IDRE" "$1" | head -n 1 | sed "s/^$2//")
+REPO=$ROOT/repo/$TARGET
+TMP=$(mktemp -d); trap 'rm -rf "${TMP:?}"' EXIT
+packed() { # package path marker-text: the first ID after the marker in a file of a package, "?" if none
+    [ -f "$REPO/$1.pkgar" ] || { echo "?"; return; }
+    "$ROOT/scripts/pkgar-cat.py" "$REPO/$1.pkgar" "$2" > "$TMP/f" 2>/dev/null || { echo "?"; return; }
+    v=$(grep -a -o "$3$IDRE" "$TMP/f" | head -n 1 | sed "s/^$3//")
     echo "${v:-?}"
 }
-KID=$(embedded "$CORE/kernel/target/$TARGET/stage/usr/lib/boot/kernel" "KBUILDID=")
-BID=$(embedded "$CORE/bootloader/target/$TARGET/stage/usr/lib/boot/bootloader.efi" "Bootloader build id ")
-LBID=$(embedded "$CORE/bootloader/target/$TARGET/stage/usr/lib/boot/bootloader-live.efi" "Bootloader build id ")
+has_path() { "$ROOT/scripts/pkgar-cat.py" "$REPO/$1.pkgar" 2>/dev/null | grep -qx "$2"; }
+KID=$(packed kernel usr/lib/boot/kernel "KBUILDID=")
+BID=$(packed bootloader usr/lib/boot/bootloader.efi "Bootloader build id ")
+LBID=$(packed bootloader usr/lib/boot/bootloader-live.efi "Bootloader build id ")
 # x86 also builds the BIOS bootloaders (bootloader.bios, bootloader-live.bios), again with their own ids
-BLDIR=$CORE/bootloader/target/$TARGET/stage/usr/lib/boot
 BIOSID=""; LBIOSID=""
-[ -f "$BLDIR/bootloader.bios" ] && BIOSID=$(embedded "$BLDIR/bootloader.bios" "Bootloader build id ")
-[ -f "$BLDIR/bootloader-live.bios" ] && LBIOSID=$(embedded "$BLDIR/bootloader-live.bios" "Bootloader build id ")
-# the initfs build id: the file the initfs was archived from (same install-base run)
-IID=$(cat "$CORE/base/target/$TARGET/build/initfs/etc/build-id" 2>/dev/null || echo "?")
+has_path bootloader usr/lib/boot/bootloader.bios && BIOSID=$(packed bootloader usr/lib/boot/bootloader.bios "Bootloader build id ")
+has_path bootloader usr/lib/boot/bootloader-live.bios && LBIOSID=$(packed bootloader usr/lib/boot/bootloader-live.bios "Bootloader build id ")
+# the initfs build id: /etc/build-id inside the packed initfs archive (the only ID in it)
+IID=$(packed base usr/lib/boot/initfs "")
 
 # An ID starts with the commit the part was built from. If it is not the commit now checked out, the binary was not
 # rebuilt (or its build script did not run again) and the ID is stale: stop instead of recording it.
@@ -49,6 +54,23 @@ for pair in "kernel:$KID" "bootloader:$BID" "base:$IID"; do
         exit 1
     fi
 done
+
+# A missing ID is a stop too when the source tree has the ID code: the package is older than that code, or was not cooked.
+has_code() { # recipe file text
+    f=$CORE/$1/source/$2
+    [ -f "$f" ] && grep -q "$3" "$f"
+}
+if [ -z "${BUILD_ID_NO_STALE_CHECK:-}" ]; then
+    for t in "kernel:$KID:build.rs:KERNEL_BUILD_ID" "bootloader:$BID:build.rs:BL_BUILD_ID" "base:$IID:Makefile:build-id"; do
+        IFS=: read -r name id file text <<EOF2
+$t
+EOF2
+        if [ "$id" = "?" ] && has_code "$name" "$file" "$text"; then
+            echo "image-build-id: no build id in the packed $name ($REPO/$name.pkgar) although its source has the id code: the package is stale or was not cooked (rebuild the recipe, e.g. make r.$name; BUILD_ID_NO_STALE_CHECK=1 skips this)" >&2
+            exit 1
+        fi
+    done
+fi
 
 repo() { # name
     d=$CORE/$1/source
