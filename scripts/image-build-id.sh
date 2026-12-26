@@ -28,6 +28,7 @@ embedded() { # file marker-text
 }
 KID=$(embedded "$CORE/kernel/target/$TARGET/stage/usr/lib/boot/kernel" "KBUILDID=")
 BID=$(embedded "$CORE/bootloader/target/$TARGET/stage/usr/lib/boot/bootloader.efi" "Bootloader build id ")
+LBID=$(embedded "$CORE/bootloader/target/$TARGET/stage/usr/lib/boot/bootloader-live.efi" "Bootloader build id ")
 # the initfs build id: the file the initfs was archived from (same install-base run)
 IID=$(cat "$CORE/base/target/$TARGET/build/initfs/etc/build-id" 2>/dev/null || echo "?")
 
@@ -59,9 +60,10 @@ printf '%s\n' "$ID" > "$BUILD/image-id"
     echo "target $TARGET"
     echo "kernel-id $KID"
     echo "bootloader-id $BID"
+    echo "bootloader-live-id $LBID"
     echo "initfs-id $IID"
     echo "redox $short"
     for r in kernel base relibc redoxfs bootloader; do repo $r; done
     echo "'''"
 } > "$BUILD/build-id.toml"
-echo "image build id $ID (kernel $KID, bootloader $BID, initfs $IID)"
+echo "image build id $ID (kernel $KID, bootloader $BID, live bootloader $LBID, initfs $IID)"
