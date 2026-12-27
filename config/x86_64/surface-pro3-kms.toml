@@ -202,34 +202,61 @@ if ! grep -q 'Single((' $BGD/all 2>/dev/null; then
     echo 'true' > $BGD/same-on-all
 fi
 rm -f $LOGD/logout.flag $LOGD/session.pids
+# Snapshot PIDs already running with this EUID (e.g. a separate ssh/console login of the same user)
+# so logout leaves them alive. Pure bash builtins only (Redox has no sed/awk/timeout).
+PRE_PIDS=" $$ $PPID "
+if [ -r /scheme/sys/context ]; then
+    while IFS= read -r _line; do
+        set -- $_line
+        _p=$1
+        case "$_p" in ''|*[!0-9]*) continue ;; esac
+        [ "$2" = "$UID_" ] || continue
+        case "$PRE_PIDS" in *" $_p "*) ;; *) PRE_PIDS="${PRE_PIDS}$_p " ;; esac
+    done < /scheme/sys/context
+fi
 MESA_LOADER_DRIVER_OVERRIDE=$KMS_DRV $COMP wayland-session >${LP}comp.log 2>&1 &
 COMPPID=$!
 echo $COMPPID > $LOGD/kms-comp.pid
 echo "comp pid $COMPPID ; log ${LP}comp.log (look for 'input consumer on VT')"
-# End the whole session: the comp, the helpers in session.pids, and the processes they started (the panel's applets and
-# the apps outlive the comp otherwise: a stale panel from an earlier session hid the launcher button of the next one).
+# Collect unique PIDs from /scheme/sys/context whose EUID (field 2) == $UID_ and that were not
+# already running when the session started. Note: processes that switched to root (EUID 0) via su
+# escape EUID-based cleanup (follow-up: session tracking in procmgr/greetd).
+collect_session_pids() {
+    local line p seen=" "
+    FOUND_PIDS=""
+    [ -r /scheme/sys/context ] || return 0
+    while IFS= read -r line; do
+        set -- $line
+        p=$1
+        case "$p" in ''|*[!0-9]*) continue ;; esac
+        [ "$2" = "$UID_" ] || continue
+        case "$PRE_PIDS" in *" $p "*) continue ;; esac
+        case "$seen" in *" $p "*) continue ;; esac
+        seen="${seen}$p "
+        FOUND_PIDS="${FOUND_PIDS}$p "
+    done < /scheme/sys/context
+}
+# End the whole session: the comp, helpers in session.pids, and every remaining process with
+# EUID == $UID_ that started after the session began (TERM, wait ~2 s, then KILL survivors).
 # Used when the comp exits (logout) and on SIGTERM (greetd stops the session: cosmic-greeter-test stop).
 end_session() {
+    local p killed=0
     kill $COMPPID 2>/dev/null
     if [ -f $LOGD/session.pids ]; then
         while read -r p; do kill $p 2>/dev/null; done < $LOGD/session.pids
     fi
     [ -f $LOGD/sp3-launcher.pid ] && kill $(cat $LOGD/sp3-launcher.pid) 2>/dev/null
-    # by exact process name (first numeric field of `ps` = pid, never a pattern match)
-    local NAMES=" cosmic-panel-button cosmic-applet-time cosmic-app-list cosmic-panel cosmic-bg cosmic-app-library cosmic-term cosmic-files cosmic-edit servoshell servoshell-wayland servo sp3-launcher wayland-session "
-    local line pid w b
-    ps 2>/dev/null | while IFS= read -r line; do
-        set -- $line
-        pid=$1
-        case "$pid" in ''|*[!0-9]*) continue ;; esac
-        [ "$pid" = "$$" ] && continue
-        # field 2 of `ps` is the EUID: only this session's own user (a root-run session must not touch other users)
-        [ "$2" = "$UID_" ] || continue
-        for w in "$@"; do
-            b=${w##*/}
-            case "$NAMES" in *" $b "*) kill $pid 2>/dev/null; break ;; esac
-        done
+    collect_session_pids
+    for p in $FOUND_PIDS; do
+        kill -TERM "$p" 2>/dev/null && killed=1
     done
+    if [ "$killed" = 1 ]; then
+        sleep 2
+        collect_session_pids
+        for p in $FOUND_PIDS; do
+            kill -KILL "$p" 2>/dev/null
+        done
+    fi
     rm -f $LOGD/kms-comp.pid $LOGD/session.pids $LOGD/sp3-launcher.pid
 }
 trap 'end_session; exit 0' TERM INT HUP
