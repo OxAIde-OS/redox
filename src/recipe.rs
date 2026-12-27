@@ -153,6 +153,7 @@ pub struct PackageRecipe {
     pub dependencies: Vec<PackageName>,
     pub version: Option<String>,
     pub description: Option<String>,
+    pub triggers: Vec<pkg::Trigger>,
 }
 
 #[derive(Debug, Clone, Default, Deserialize, PartialEq, Serialize)]
@@ -167,6 +168,7 @@ pub struct OptionalPackageRecipe {
 #[derive(Debug, Clone, Default, Deserialize, PartialEq, Serialize)]
 #[serde(default)]
 pub struct Recipe {
+    pub description: Option<String>,
     /// Specifies how to download the source for this recipe
     pub source: Option<SourceRecipe>,
     /// Specifies how to build this recipe
@@ -304,7 +306,11 @@ impl Recipe {
 
 impl CookRecipe {
     pub fn new(name: PackageName, dir: PathBuf, mut recipe: Recipe) -> Result<Self, PackageError> {
-        let target = cook_package::package_target(&name);
+        let target = if name.is_host() {
+            redoxer::host_target()
+        } else {
+            redoxer::target()
+        };
         if name.is_host() {
             let thisname = name.without_host();
             let fn_map = |p: PackageName| {

@@ -1,17 +1,23 @@
 [source]
-git = "https://github.com/pop-os/cosmic-edit.git"
-#TODO: issues compiling fork 0.11
-rev = "ec8375c65090ee9547885a2d9bf94a6630f5fbd9"
+# Wayland client of cosmic-comp on the SP3 (old-tracker#21): fork with the cosmic-applets patch set
+git = "https://github.com/OxAIde-OS/cosmic-edit.git"
+branch = "redox-wayland-feb"
 
 [build]
 template = "custom"
 dependencies = [
+    "gettext",
     "libonig",
+    "libwayland",
+    "libxkbcommon",
+    "zstd",
 ]
 script = """
 DYNAMIC_INIT
 export RUSTONIG_DYNAMIC_LIBONIG=1
-cookbook_cargo --no-default-features
+export ZSTD_SYS_USE_PKG_CONFIG=1
+export GETTEXT_DIR="${COOKBOOK_SYSROOT}/usr"
+cookbook_cargo --no-default-features --features wayland
 
 mkdir -pv "${COOKBOOK_STAGE}/usr/share/ui/apps"
 cp -v "${COOKBOOK_RECIPE}/manifest" "${COOKBOOK_STAGE}/usr/share/ui/apps/30_cosmic-edit"

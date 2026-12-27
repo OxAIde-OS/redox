@@ -5,13 +5,20 @@
 include = ["../desktop.toml"]
 
 [general]
-filesystem_size = 1024
+filesystem_size = 4096
 
 [packages]
 base = "local"
+condvar-stress = {}
+dlopen-test = {}
+cosmic-applets = {}
+sigregs-test = {}
+calloop-ping-test = {}
 # orbital from recipes/gui/orbital/source (user/orbital, surface-pro3:
 # display handoff to a native driver such as i915d)
 orbital = "local"
+# launcher bar kept in front of the comp window (user/orbutils, surface-pro3)
+orbutils = "source"
 # Patched: timespec::subtract borrow bug made timed waits ~2 s late
 relibc = "source"
 # Patched: use the first of duplicate HPET tables (SP3 firmware has two)
@@ -24,9 +31,30 @@ libdrm = "source"
 # OpenGL: llvmpipe, plus crocus (Haswell) and iris (Gen12) on i915d's
 # render node (built from source with the recipe's gallium-drivers)
 mesa = "source"
+mesa-nollvm = "source"
+# COSMIC apps as Wayland clients of cosmic-comp (fork, wayland feature; #21)
+cosmic-term = "source"
+cosmic-files = "source"
+cosmic-edit = "source"
 mesa-glu = {}
 gears = {}
 osdemo = {}
+
+# COSMIC session (sp3-session): cosmic-comp (winit backend, a fullscreen Orbital
+# window rendering through Mesa) + panel, app launcher and background.
+# Login via orblogin. Fallback: the classic Orbital launcher if /etc/cosmic-session.disable exists
+# or cosmic-comp exits. Panel: user/cosmic-panel (no D-Bus, see recipe).
+cosmic-comp = {}
+cosmic-panel = {}
+cosmic-app-library = {}
+cosmic-bg = {}
+libwayland = {}
+liborbital = {}
+# Browser (prebuilt servoshell from the binary repo, on our Mesa)
+servo = {}
+xkeyboard-config = {}
+"pop-icon-theme.cursors" = {}
+libxcursor = {}
 
 # Lost-wakeup stress test for futex-based std primitives (see executor.rs in xhcid)
 futex-stress = "source"
@@ -144,22 +172,24 @@ args = ["-D", "-e"]
 type = "oneshot_async"
 """
 
-# Remote syslog: every log line (daemons and kernel, with a replay of the
-# boot) goes over UDP to the dev PC, so a hang leaves a trail there
-# (receiver: tools/sp3/netlog-recv.py, ~/sp3-logs/). Wi-Fi SSID/key are
-# redacted before sending. The PC's address is its DHCP lease.
+# System log kept beyond a crash or reboot: every log line (daemons and
+# kernel, with a replay of the boot) goes
+# - to /var/log/boot/boot.0.log on the root disk, one file per boot (the
+#   last 10 kept: boot.1 is the boot before, e.g. one that froze), and
+# - over UDP to the dev PC (receiver: tools/sp3/netlog-recv.py,
+#   ~/sp3-logs/) once the network is up; the PC's address is its DHCP
+#   lease.
+# Wi-Fi SSID/key are redacted in both. Started early: it waits for the
+# network itself.
 [[files]]
-path = "/usr/lib/init.d/21_netlog.service"
+path = "/usr/lib/init.d/01_netlog.service"
 data = """
 [unit]
-description = "Remote syslog to the dev PC"
-requires_weak = [
-    "10_net.target",
-]
+description = "System log to /var/log/boot and the dev PC"
 
 [service]
 cmd = "/usr/bin/netlogd"
-args = ["192.0.2.120:5514", "--redact", "/etc/wifi/ssid", "--redact", "/etc/wifi/pmk"]
+args = ["192.0.2.120:5514", "--file", "/var/log/boot", "--keep", "10", "--redact", "/etc/wifi/ssid", "--redact", "/etc/wifi/pmk"]
 type = "oneshot_async"
 """
 
@@ -226,26 +256,86 @@ cmd = "/usr/lib/drivers/i2chidd"
 type = "oneshot_async"
 """
 
+# Network experiments roll themselves back: deploy new network binaries,
+# keep the last good ones in /root/net-good, touch /etc/net-guard.armed and
+# reboot. If no interface gets an address within 120 s, the good files are
+# restored and the SP3 reboots (failed boot's log: /var/log/boot/boot.1.log).
+[[files]]
+path = "/usr/lib/net-guard.sh"
+mode = 0o755
+data = """
+#!/usr/bin/env bash
+# net-guard: roll back a network experiment that leaves the SP3 offline.
+# Armed by /etc/net-guard.armed (created when new network binaries are
+# deployed). If 120 s after boot no interface has an address, copy the
+# known-good files from /root/net-good back into place, disarm, and
+# reboot: the SP3 comes back reachable and the failed boot's log is in
+# /var/log/boot/boot.1.log. Disarms itself on success as well.
+[ -e /etc/net-guard.armed ] || exit 0
+log() { echo "net-guard: $*"; echo "net-guard: $*" > /scheme/debug; }
+sleep 120
+ifs=$(ls /scheme/netcfg/ifaces 2>/dev/null)
+[ -n "$ifs" ] || ifs="eth0 eth1 wlan0"
+for i in $ifs; do
+    a=$(cat /scheme/netcfg/ifaces/$i/addr/list 2>/dev/null | head -1)
+    case "$a" in
+        ""|"Not configured"*|"Device not found"*) ;;
+        *) log "$i has $a: network OK, disarming"; rm -f /etc/net-guard.armed; exit 0 ;;
+    esac
+done
+log "no address after 120 s: restoring /root/net-good and rebooting"
+rm -f /etc/net-guard.armed
+[ -f /root/net-good/netstack ] && cp /root/net-good/netstack /usr/bin/netstack
+[ -f /root/net-good/dhcpd ] && cp /root/net-good/dhcpd /usr/bin/dhcpd
+for d in axged mrvl8897d e1000d; do
+    [ -f /root/net-good/$d ] && cp /root/net-good/$d /usr/lib/drivers/$d
+done
+[ -f /root/net-good/10_dhcpd.service ] && cp /root/net-good/10_dhcpd.service /usr/lib/init.d/10_dhcpd.service
+sleep 3
+shutdown -r
+"""
+
+[[files]]
+path = "/usr/lib/init.d/95_net_guard.service"
+data = """
+[unit]
+description = "Roll back a network experiment that leaves the SP3 offline"
+
+[service]
+cmd = "bash"
+args = ["/usr/lib/net-guard.sh"]
+type = "oneshot_async"
+"""
+
 # Show the DHCP-assigned address on the console so you know where to ssh.
 [[files]]
 path = "/usr/lib/show-ip.sh"
 mode = 0o755
 data = """
 #!/usr/bin/env bash
+# Every interface (eth0, wlan0, ...) with an address, once any has one.
 for i in $(seq 1 45); do
-    addr=$(cat /scheme/netcfg/ifaces/eth0/addr/list 2>/dev/null | head -1)
-    case "$addr" in
-        ""|10.0.2.15*) sleep 2 ;;
-        *)
-            ip=${addr%%/*}
-            echo
-            echo "######################################################"
-            echo "# Network up: $addr"
-            echo "# Connect with:  ssh user@$ip"
-            echo "######################################################"
-            exit 0
-            ;;
-    esac
+    found=""
+    ifs=$(ls /scheme/netcfg/ifaces 2>/dev/null)
+    [ -n "$ifs" ] || ifs="eth0 eth1 wlan0"
+    for ifc in $ifs; do
+        addr=$(cat /scheme/netcfg/ifaces/$ifc/addr/list 2>/dev/null | head -1)
+        case "$addr" in
+            ""|"Not configured"*|10.0.2.15*) ;;
+            *) found="$found $ifc=$addr" ;;
+        esac
+    done
+    if [ -n "$found" ]; then
+        echo
+        echo "######################################################"
+        for f in $found; do
+            ifc=${f%%=*}; addr=${f#*=}; ip=${addr%%/*}
+            echo "# $ifc up: $addr   ssh user@$ip"
+        done
+        echo "######################################################"
+        exit 0
+    fi
+    sleep 2
 done
 echo "show-ip: no DHCP address after 90 s (cable? adapter?)"
 """
@@ -376,14 +466,602 @@ requires_weak = [
 ]
 """
 
-# Show the desktop (VT 3) once booted. Boot log: Win+F1; logins: Win+F2/F4/F5.
+# Orbital runs the COSMIC session script, which falls back to the classic desktop.
 [[files]]
-path = "/usr/lib/init.d/30_console_switch"
+path = "/usr/lib/init.d/20_orbital"
 data = """
-requires_weak 30_console.target 20_orbital
-inputd -A 3
+requires_weak 10_net.target 20_audiod.service
+nowait VT=3 orbital orblogin sp3-session
 """
 
+[[files]]
+path = "/usr/bin/sp3-session"
+mode = 0o755
+data = '''
+#!/usr/bin/env bash
+# COSMIC session on Orbital; falls back to the classic Orbital desktop.
+# Already logged in (orblogin runs this as the user): fall back to the
+# classic Orbital launcher without asking again.
+if [ -e /etc/cosmic-session.disable ]; then
+    exec launcher
+fi
+
+# Orbital exports DISPLAY=orbital:99.0 and ORBITAL_DISPLAY; orbclient based clients
+# (winit-orbital as used by cosmic-term, servo) need DISPLAY. Keep it (fallbacks if lost).
+: "${DISPLAY:=orbital:99.0}"
+: "${ORBITAL_DISPLAY:=/scheme/orbital}"
+export DISPLAY ORBITAL_DISPLAY
+export COSMIC_BACKEND=winit
+# orblogin sets HOME/USER for the logged-in account (normally uid 1000, not root).
+: "${HOME:=/root}"
+export HOME
+UID_=$(id -u 2>/dev/null || echo 1000)
+export RUST_BACKTRACE=1
+export RUST_LOG=warn
+export XCURSOR_THEME=Pop
+export XDG_RUNTIME_DIR=/tmp/xdg-run-$UID_
+export XDG_CONFIG_HOME=$HOME/.config
+export XDG_DATA_HOME=$HOME/.local/share
+export XDG_CACHE_HOME=$HOME/.cache
+export XDG_STATE_HOME=$HOME/.local/state
+export XDG_CONFIG_DIRS=/etc/xdg
+export XDG_DATA_DIRS=/usr/local/share:/usr/share
+export COSMIC_DISABLE_XWAYLAND=1
+# LLVM-free Mesa drivers (crocus + softpipe, mesa-nollvm): the stock dri .so drags in the 95 MB libLLVM and each
+# EGL client spent 4-7 s loading it (#20). touch /etc/cosmic-llvm-dri.enable for the stock LLVM drivers.
+if [ ! -e /etc/cosmic-llvm-dri.enable ] && [ -d /usr/lib/dri-nollvm ]; then export LIBGL_DRIVERS_PATH=/usr/lib/dri-nollvm; fi
+# GPU rendering for the comp (crocus on the render node) is the default (the CPU
+# window-surface path shows nothing but a cursor on the SP3). touch /etc/cosmic-gpu.disable for the CPU path.
+if [ ! -e /etc/cosmic-gpu.disable ]; then export COSMIC_GPU=1; fi
+# The comp itself gets MESA_LOADER_DRIVER_OVERRIDE=crocus below; once its EGL display is up it switches the override to
+# this for the clients it spawns (panel/dock/apps need swrast over wl_shm: crocus clients never attach a buffer, #20).
+export COSMIC_CLIENT_MESA_DRIVER=swrast
+# Freeze bisect: render on the GPU but skip the readback: touch /etc/cosmic-gpu-noread.enable
+if [ -e /etc/cosmic-gpu-noread.enable ]; then export COSMIC_GPU_NOREAD=1; fi
+# GPU readback straight into memory (default): the PBO readback froze the whole SP3 within ~1 min.
+# touch /etc/cosmic-gpu-pbo.enable only to reproduce that.
+if [ ! -e /etc/cosmic-gpu-pbo.enable ]; then export COSMIC_GPU_DIRECT=1; fi
+# #20 I/O trace (needs a libc with SP3_IOTRACE): touch /etc/cosmic-iotrace.enable, then every session process writes
+# /scheme/shm/io.<pid> (open/stat/getdents/exec/mmap/close with bytes read, abs monotonic ms + duration us).
+if [ -e /etc/cosmic-iotrace.enable ]; then export SP3_IOTRACE=/scheme/shm/io; fi
+# Key/shortcut logging in the comp log: touch /etc/cosmic-keylog.enable
+if [ -e /etc/cosmic-keylog.enable ]; then export COSMIC_KEYLOG=1; fi
+# #20 timing: touch /etc/cosmic-egl-debug.enable for Mesa/EGL driver-load logging in the comp/panel logs
+if [ -e /etc/cosmic-egl-debug.enable ]; then export EGL_LOG_LEVEL=debug LIBGL_DEBUG=verbose; fi
+mkdir -p "$XDG_RUNTIME_DIR" "$XDG_CONFIG_HOME" "$XDG_DATA_HOME" "$XDG_CACHE_HOME" "$XDG_STATE_HOME"
+chmod 700 "$XDG_RUNTIME_DIR" 2>/dev/null
+glib-compile-schemas /usr/share/glib-2.0/schemas/ 2>/dev/null
+LOGD=$XDG_RUNTIME_DIR
+# Session logs go to RAM (/scheme/shm): a write to /tmp (redoxfs on the SD, write-through) costs ~13 ms per
+# line, /scheme/shm ~1.6 ms (#20). Read them as /scheme/shm/sp3-<name>.log. touch /etc/cosmic-disklog.enable
+# to keep them in $XDG_RUNTIME_DIR on the SD instead (survive a crash/reboot).
+LP=$LOGD/
+if [ ! -e /etc/cosmic-disklog.enable ] && ( : > /scheme/shm/sp3-probe ) 2>/dev/null; then LP=/scheme/shm/sp3-; fi
+export SP3_LOGP=$LP
+# Default wallpaper: the PNG cosmic-bg expects is not in the image, so use a solid colour. RON writes the
+# [f32; 3] colour as a tuple: Single((r, g, b)) (a list `[..]` fails to parse and cosmic-bg silently
+# falls back to the missing PNG).
+BGD=$XDG_CONFIG_HOME/cosmic/com.system76.CosmicBackground/v1
+if ! grep -q 'Single((' $BGD/all 2>/dev/null; then
+    mkdir -p $BGD
+    echo '(output: "all", source: Color(Single((0.10, 0.16, 0.26))), filter_by_theme: false, rotation_frequency: 3600)' > $BGD/all
+    echo 'true' > $BGD/same-on-all
+fi
+echo "sp3-session: user $(id -un) uid $UID_ HOME=$HOME PATH=$PATH" > $LOGD/sp3-session.log
+
+# The COSMIC panel (app library button, clock) replaces the classic Orbital bar, which only
+# slowed the session start (it loads every app icon while the comp starts). It is still the only
+# GUI way to log out/shut down (no cosmic-applet-power yet): touch /etc/cosmic-bar.enable for it.
+BAR=
+if [ -e /etc/cosmic-bar.enable ]; then
+    # Apps started from the bar (Wayland ones such as cosmic-term/files) need the comp's socket name.
+    export WAYLAND_DISPLAY=wayland-1
+    launcher >${LP}launcher-bar.log 2>&1 &
+    BAR=1
+fi
+# Without the bar Orbital must not reserve its 48 px strip (the comp window would leave it empty).
+if [ -z "$BAR" ]; then touch /tmp/orbital-no-taskbar; else rm -f /tmp/orbital-no-taskbar; fi
+rm -f $LOGD/logout.flag $LOGD/session.pids
+# #20 diagnosis (egl-debug flag): what does a session process see? ids, scheme list, render node, and egltest's result.
+if [ -e /etc/cosmic-egl-debug.enable ]; then
+    {
+        echo "== session env probe $(date 2>/dev/null)"
+        id
+        echo "-- /dev/dri:"; ls -l /dev/dri/ 2>&1
+        echo "-- schemes:"; ls /scheme 2>&1 | tr '\n' ' '; echo
+        echo "-- open renderD128:"; head -c 0 /dev/dri/renderD128 2>&1 && echo ok
+        echo "-- egltest (override=crocus):"; MESA_LOADER_DRIVER_OVERRIDE=crocus EGL_LOG_LEVEL=debug egltest 2>&1
+    } > $LOGD/session-gl.txt 2>&1
+fi
+# The comp renders on the GPU through a surfaceless EGL display on the i915d render node; Mesa cannot map that
+# node to a driver by itself, so name it (only for the comp: the Wayland clients use swrast over wl_shm; #20).
+# Needs libEGL with sp3-loader-redox.patch (the override is otherwise ignored in orblogin sessions).
+if [ ! -e /etc/cosmic-gpu.disable ]; then
+    MESA_LOADER_DRIVER_OVERRIDE=crocus cosmic-comp wayland-session >${LP}cosmic-comp.log 2>&1 &
+else
+    cosmic-comp wayland-session >${LP}cosmic-comp.log 2>&1 &
+fi
+COMP=$!
+echo $COMP > $LOGD/cosmic-comp.pid
+wait $COMP
+rm -f /tmp/orbital-no-taskbar
+# Log out (sp3-logout): end the session, Orbital goes back to the login screen.
+if [ -e $LOGD/logout.flag ]; then
+    rm -f $LOGD/logout.flag
+    for p in $(cat $LOGD/session.pids 2>/dev/null); do kill $p 2>/dev/null; done
+    exit 0
+fi
+# cosmic-comp ended or failed to start: keep the bar, else the classic desktop (with its strip)
+if [ -n "$BAR" ]; then wait; fi
+exec launcher
+'''
+
+# Servo: hardware GL (crocus) by default. The package's launcher forced
+# softpipe because of a font bug in egui/llvm; `touch /etc/servo-softpipe`
+# restores that. Desktop entry visible (the package sets NoDisplay=true).
+[[files]]
+path = "/usr/bin/servo"
+mode = 0o755
+postinstall = true
+data = '''
+#!/usr/bin/env bash
+# softpipe is the only rasteriser that paints web content (llvmpipe shows a white page and a stuck UI,
+# even single-threaded). touch /etc/servo-gl to use Mesa's default driver instead.
+# touch /etc/servo-gpu to render on the Intel GPU (crocus via the i915d render node; needs the
+# Mesa build with surfaceless window surfaces, sp3-egl-window.patch; #5).
+# Started from the COSMIC app library it inherits WAYLAND_DISPLAY=wayland-1 and winit would pick Wayland
+# (cosmic-comp: black window, #21). Servo is an Orbital client: touch /etc/servo-wayland to keep it.
+if [ ! -e /etc/servo-wayland ]; then
+    unset WAYLAND_DISPLAY
+    : "${DISPLAY:=orbital:99.0}"
+    : "${ORBITAL_DISPLAY:=/scheme/orbital}"
+    export DISPLAY ORBITAL_DISPLAY
+fi
+if [ -e /etc/servo-gpu ]; then
+    export EGL_PLATFORM=surfaceless MESA_LOADER_DRIVER_OVERRIDE=crocus
+elif [ ! -e /etc/servo-gl ]; then
+    export GALLIUM_DRIVER=softpipe
+fi
+# Memory guard (#5): there is no OOM killer on Redox and a runaway servoshell hung the SP3. The
+# context table's "private" column is reserved address space (GBs for a healthy Servo), so the
+# guard watches SYSTEM free memory (`free`, KiB) and kills servoshell when it drops below
+# /etc/servo-minfree-mb (default 300). Also --device-pixel-ratio 1 unless /etc/servo-hidpi exists.
+MINFREE_MB=$(cat /etc/servo-minfree-mb 2>/dev/null || echo 300)
+ARGS=()
+[ -e /etc/servo-hidpi ] || ARGS+=(--device-pixel-ratio 1)
+/usr/lib/servo/bin/servoshell "${ARGS[@]}" "$@" &
+PID=$!
+(
+    while kill -0 "$PID" 2>/dev/null; do
+        sleep 3
+        out=$(free 2>/dev/null | tail -n 1)
+        set -- $out
+        freekb=$4
+        case "$freekb" in ''|*[!0-9]*) continue;; esac
+        if [ "$((freekb / 1024))" -lt "$MINFREE_MB" ]; then
+            echo "servo wrapper: free memory $((freekb / 1024)) MB < ${MINFREE_MB} MB, killing servoshell $PID" > /scheme/debug/no-preserve
+            kill -9 "$PID"
+        fi
+    done
+) &
+wait "$PID"
+'''
+
+[[files]]
+path = "/usr/share/applications/servo.desktop"
+postinstall = true
+data = """
+[Desktop Entry]
+Name=Servo
+Comment=Servo web browser
+Exec=servo
+Icon=/usr/lib/servo/resources/servo_64.png
+Terminal=false
+Type=Application
+StartupNotify=true
+Categories=Network;WebBrowser;
+"""
+
+# System actions behind the default shortcuts (Super = launcher, Super+T = terminal ...).
+# Only what exists here; D-Bus/systemd based ones from the stock file are left out.
+[[files]]
+path = "/usr/share/cosmic/com.system76.CosmicSettings.Shortcuts/v1/system_actions"
+data = """
+{
+    AppLibrary: "sp3-launcher",
+    Launcher: "sp3-launcher",
+    HomeFolder: "cosmic-files",
+    Terminal: "cosmic-term",
+    WebBrowser: "servo",
+}
+"""
+
+# Log out / Restart / Shut down from the COSMIC app library (no Orbital bar any more, #21).
+[[files]]
+path = "/usr/bin/sp3-logout"
+mode = 0o755
+data = '''
+#!/usr/bin/env bash
+# End the COSMIC session: sp3-session sees the flag when cosmic-comp ends, stops the session
+# helpers (panel, wallpaper) and exits, so Orbital shows the login screen again.
+L=${XDG_RUNTIME_DIR:-/tmp/xdg-run-$(id -u)}
+touch $L/logout.flag
+for p in $(cat $L/session.pids 2>/dev/null); do kill $p 2>/dev/null; done
+[ -f $L/sp3-launcher.pid ] && kill $(cat $L/sp3-launcher.pid) 2>/dev/null
+[ -f $L/cosmic-comp.pid ] && kill $(cat $L/cosmic-comp.pid) 2>/dev/null
+# Apps launched from the library (Orbital windows) and the panel's helper processes outlive the comp:
+# end the ones we know by exact process name (first numeric field of `ps` = pid, never a pattern match).
+NAMES=" cosmic-panel-button cosmic-applet-time cosmic-panel cosmic-bg cosmic-app-library cosmic-term cosmic-files cosmic-edit servoshell servo "
+ps 2>/dev/null | while IFS= read -r line; do
+    set -- $line
+    pid=$1
+    case "$pid" in ''|*[!0-9]*) continue ;; esac
+    [ "$pid" = "$$" ] && continue
+    for w in "$@"; do
+        b=${w##*/}
+        case "$NAMES" in *" $b "*) kill $pid 2>/dev/null; break ;; esac
+    done
+done
+'''
+
+[[files]]
+path = "/usr/bin/sp3-power"
+mode = 0o755
+data = '''
+#!/usr/bin/env bash
+# sp3-power restart|shutdown: ACPI via /scheme/sys/kstop (the same `shutdown` the console uses).
+# A normal user may not be allowed to open kstop: then fall back to sudo (passwordless user).
+case "$1" in
+    restart) A="-r" ;;
+    shutdown) A="" ;;
+    *) echo "usage: sp3-power restart|shutdown" >&2; exit 2 ;;
+esac
+L=${XDG_RUNTIME_DIR:-/tmp}
+sync
+if shutdown $A >> $L/sp3-power.log 2>&1; then exit 0; fi
+echo "sp3-power: direct shutdown failed, trying sudo" >> $L/sp3-power.log
+echo "" | sudo shutdown $A >> $L/sp3-power.log 2>&1
+'''
+
+[[files]]
+path = "/usr/share/applications/sp3-logout.desktop"
+data = """
+[Desktop Entry]
+Name=Log Out
+Comment=End the COSMIC session
+Exec=sp3-logout
+Icon=system-log-out
+Terminal=false
+Type=Application
+"""
+
+[[files]]
+path = "/usr/share/applications/sp3-restart.desktop"
+data = """
+[Desktop Entry]
+Name=Restart
+Comment=Restart the computer
+Exec=sp3-power restart
+Icon=system-reboot
+Terminal=false
+Type=Application
+"""
+
+[[files]]
+path = "/usr/share/applications/sp3-shutdown.desktop"
+data = """
+[Desktop Entry]
+Name=Shut Down
+Comment=Power off the computer
+Exec=sp3-power shutdown
+Icon=system-shutdown
+Terminal=false
+Type=Application
+"""
+
+# Run a GUI program from a shell that is not part of the Orbital session (ssh testing):
+#   sp3-gui servo
+[[files]]
+path = "/usr/bin/sp3-gui"
+mode = 0o755
+data = '''
+#!/usr/bin/env bash
+export DISPLAY=orbital:99.0
+export ORBITAL_DISPLAY=/scheme/orbital
+exec "$@"
+'''
+
+# One app library at a time: Super (or Super+A) opens it, a second press
+# while it is open does nothing.
+[[files]]
+path = "/usr/bin/sp3-launcher"
+mode = 0o755
+data = '''
+#!/usr/bin/env bash
+# Show the COSMIC app library. It hides on focus loss instead of exiting (and there is no D-Bus to
+# re-show it), so every call replaces the running instance: kill it by PID, start a fresh one.
+L=${XDG_RUNTIME_DIR:-/tmp}
+LP=${SP3_LOGP:-$L/}
+# Started from the bar (which runs before the comp): find the comp's Wayland socket.
+# (Orbital exports its own WAYLAND_DISPLAY=wayland-0 to its children: override it.)
+echo "sp3-launcher: inherited WAYLAND_DISPLAY='$WAYLAND_DISPLAY' XDG_RUNTIME_DIR='$XDG_RUNTIME_DIR'" >> ${LP}sp3-launcher.log
+if [ -e $L/wayland-1 ]; then export WAYLAND_DISPLAY=wayland-1; fi
+if [ -f $L/sp3-launcher.pid ]; then
+    kill $(cat $L/sp3-launcher.pid) 2>/dev/null
+    rm -f $L/sp3-launcher.pid
+fi
+cosmic-app-library run >>${LP}cosmic-app-library.log 2>&1 &
+echo $! > $L/sp3-launcher.pid
+wait
+'''
+
+# Started by cosmic-comp inside its Wayland session.
+[[files]]
+path = "/usr/bin/wayland-session"
+mode = 0o755
+data = '''
+#!/usr/bin/env bash
+L=${XDG_RUNTIME_DIR:-/tmp}
+LP=${SP3_LOGP:-$L/}
+echo "wayland-session started: WAYLAND_DISPLAY=$WAYLAND_DISPLAY" > ${LP}wayland-session.log
+cosmic-bg >${LP}cosmic-bg.log 2>&1 &
+echo $! >> $L/session.pids
+cosmic-panel >${LP}cosmic-panel.log 2>&1 &
+echo $! >> $L/session.pids
+# The COSMIC app library is a full-screen layer surface that recommits its whole buffer on every
+# pointer move (a full-screen readback each time): the Orbital bar is the launcher now. Ctrl+Alt+A /
+# Alt+Space still start it; touch /etc/cosmic-applib.enable to start it at login again.
+if [ -e /etc/cosmic-applib.enable ]; then sp3-launcher & fi
+wait
+'''
+
+[[files]]
+path = "/etc/gtk-3.0/settings.ini"
+data = """
+[Settings]
+gtk-cursor-theme-name = "Pop"
+gtk-icon-theme-name = "Cosmic"
+"""
+
+# (No 'inputd -A <vt>' here: Orbital activates its own VT itself; a fixed number activated a console VT instead.)
+
+
+# Try-boot (bootloader fork): usr/lib/boot/{kernel,initfs}.try are started once; a try that reaches
+# userspace and survives a minute is promoted here (stable -> .prev, .try -> stable). The bootloader tells
+# us it booted the try files with BOOT_TRY=1 in /scheme/sys/env. Without that nothing happens.
+# #20: the Mesa drivers are one 27 MB dri .so + the 95 MB libLLVM; the first EGL init in the comp (4.5 s)
+# is most likely reading them cold from the SD. Read them once in the background at boot so the
+# login -> comp start finds them in the redoxfs cache. Logs the cold read time to /var/log/sp3-prewarm.log.
+# touch /etc/sp3-prewarm.disable to skip.
+[[files]]
+path = "/usr/lib/init.d/96_sp3_prewarm.service"
+data = """
+[unit]
+description = "Pre-read the Mesa drivers into the page cache"
+
+[service]
+cmd = "/usr/bin/sp3-prewarm"
+type = "oneshot_async"
+"""
+
+[[files]]
+path = "/usr/bin/sp3-prewarm"
+mode = 0o755
+data = '''
+#!/usr/bin/env bash
+[ -e /etc/sp3-prewarm.disable ] && exit 0
+LOG=/var/log/sp3-prewarm.log
+for f in /usr/lib/libLLVM.so.21.1 /usr/lib/dri/crocus_dri.so /usr/lib/libEGL.so.1.0.0 /usr/lib/libgbm.so.1.0.0 /usr/lib/libglapi.so.0.0.0; do
+    [ -e "$f" ] || continue
+    t0=${EPOCHREALTIME/./}
+    cat "$f" > /dev/null 2>&1
+    t1=${EPOCHREALTIME/./}
+    echo "prewarm $f $(( (t1 - t0) / 1000 )) ms" >> $LOG 2>/dev/null
+done
+'''
+
+# #20 icon lookup: libcosmic stats every directory an icon theme's index.theme lists, per icon. Trim the lists to
+# the directories that exist (first boot, ~50 ms; original kept as index.theme.orig).
+[[files]]
+path = "/usr/lib/init.d/93_icon_trim.service"
+data = """
+[unit]
+description = "Trim icon theme index.theme files to existing directories"
+
+[service]
+cmd = "/usr/bin/sp3-icon-trim"
+type = "oneshot_async"
+"""
+
+[[files]]
+path = "/usr/bin/sp3-icon-trim"
+mode = 0o755
+data = '''
+#!/usr/bin/env bash
+# Rewrite each icon theme's index.theme so that it lists only the directories that exist (#20): libcosmic's icon
+# lookup stats every listed directory x size x extension for every icon, and a failed stat costs 0.3-0.5 ms on
+# redoxfs (Pop lists 154 dirs, 64 exist; Cosmic 99/9; hicolor 649/0 = ~1.5 s per app start). The original is kept
+# as index.theme.orig (the marker: nothing is touched when it exists). touch /etc/sp3-icon-trim.disable to skip.
+[ -e /etc/sp3-icon-trim.disable ] && exit 0
+ROOT=${ICON_ROOT:-/usr/share/icons}
+for T in "$ROOT"/*; do
+    f=$T/index.theme
+    [ -f "$f" ] || continue
+    [ -e "$f.orig" ] && continue
+    # pass 1: the Directories / ScaledDirectories lists
+    dirs=""; scaled=""
+    while IFS= read -r line; do
+        case "$line" in
+            Directories=*) dirs=${line#Directories=} ;;
+            ScaledDirectories=*) scaled=${line#ScaledDirectories=} ;;
+        esac
+    done < "$f"
+    keep=""; skeep=""
+    IFS=, read -ra arr <<< "$dirs"
+    for d in "${arr[@]}"; do [ -n "$d" ] && [ -d "$T/$d" ] && keep+="${keep:+,}$d"; done
+    IFS=, read -ra arr <<< "$scaled"
+    for d in "${arr[@]}"; do [ -n "$d" ] && [ -d "$T/$d" ] && skeep+="${skeep:+,}$d"; done
+    # pass 2: write the filtered file
+    out=$f.new
+    : > "$out"
+    emit=1
+    while IFS= read -r line || [ -n "$line" ]; do
+        case "$line" in
+            "["*"]")
+                name=${line#[}; name=${name%]}
+                case ",$keep,$skeep," in
+                    *",$name,"*) emit=1 ;;
+                    *) if [ "$name" = "Icon Theme" ]; then emit=1; else emit=0; fi ;;
+                esac ;;
+            Directories=*) line="Directories=$keep" ;;
+            ScaledDirectories=*) line="ScaledDirectories=$skeep" ;;
+        esac
+        [ $emit = 1 ] && printf '%s\n' "$line" >> "$out"
+    done < "$f"
+    cp "$f" "$f.orig" && mv "$out" "$f"
+done
+'''
+
+# #20: every winit/sctk-adwaita window runs `fc-match -f %{file} <font>` (0.3-0.5 s, parses 88 fontconfig files) at
+# startup, twice per process, and the dock waits for the applets that do it. First boot: the real fc-match becomes
+# fc-match.real and a cached wrapper takes its place (first answer per pattern is real, then a file read).
+# touch /etc/sp3-fc-cache.disable to skip; rm /var/cache/sp3-fcmatch/* after a font change.
+[[files]]
+path = "/usr/lib/init.d/92_fc_cache.service"
+data = """
+[unit]
+description = "Cache fc-match answers"
+
+[service]
+cmd = "/usr/bin/sp3-fc-cache"
+type = "oneshot_async"
+"""
+
+[[files]]
+path = "/usr/bin/sp3-fc-cache"
+mode = 0o755
+data = '''
+#!/usr/bin/env bash
+[ -e /etc/sp3-fc-cache.disable ] && exit 0
+[ -e /usr/bin/fc-match ] || exit 0
+read -r -n 2 head < /usr/bin/fc-match
+[ "$head" = "#!" ] && exit 0
+mv /usr/bin/fc-match /usr/bin/fc-match.real || exit 1
+cat > /usr/bin/fc-match.new <<'EOS'
+#!/usr/bin/env bash
+key="$*"; key=${key//[^A-Za-z0-9._:%-]/_}
+C=/var/cache/sp3-fcmatch; f=$C/$key
+if [ -f "$f" ]; then read -r l < "$f"; printf '%s' "$l"; exit 0; fi
+out=$(/usr/bin/fc-match.real "$@")
+rc=$?
+if [ $rc = 0 ] && [ -n "$out" ]; then mkdir -p $C; printf '%s' "$out" > "$f"; fi
+printf '%s' "$out"
+exit $rc
+EOS
+chmod 755 /usr/bin/fc-match.new
+mv /usr/bin/fc-match.new /usr/bin/fc-match
+'''
+
+# Try-boot of libc.so (#20): install a new libc as /usr/lib/libc.so.try. The static initfs (libc-try, before any
+# root-fs program runs) swaps it in for ONE boot (old libc -> libc.so.prev, marker libc.so.trying). This service
+# deletes the marker once the system proved usable (sshd answers with its banner), which keeps the new libc.
+# If the marker is still there at the next boot, the initfs puts libc.so.prev back (bad one -> libc.so.bad).
+[[files]]
+path = "/usr/lib/init.d/94_libc_good.service"
+data = """
+[unit]
+description = "Mark a try-booted libc.so good"
+
+[service]
+cmd = "/usr/bin/sp3-libc-good"
+type = "oneshot_async"
+"""
+
+[[files]]
+path = "/usr/bin/sp3-libc-good"
+mode = 0o755
+data = '''
+#!/usr/bin/env bash
+[ -e /usr/lib/libc.so.trying ] || exit 0
+D=60
+[ -e /etc/sp3-libc-good.delay ] && read D < /etc/sp3-libc-good.delay
+sleep $D
+sp3_banner() {
+    local line=""
+    exec 3<>/scheme/tcp/127.0.0.1:22 2>/dev/null || return 1
+    read -t 5 -u 3 line
+    exec 3<&- 2>/dev/null
+    case "$line" in SSH-*) return 0 ;; *) return 1 ;; esac
+}
+i=0
+while [ $i -lt 6 ]; do
+    if sp3_banner; then
+        rm -f /usr/lib/libc.so.trying
+        echo "sp3-libc-good: new libc.so marked good" >> /var/log/boot-promote.log 2>/dev/null
+        exit 0
+    fi
+    i=$((i+1)); sleep 10
+done
+echo "sp3-libc-good: ssh banner check failed, libc.so.trying stays (rollback at the next boot)" >> /var/log/boot-promote.log 2>/dev/null
+'''
+
+[[files]]
+path = "/usr/lib/init.d/95_boot_promote.service"
+data = """
+[unit]
+description = "Promote a successfully booted try kernel/initfs"
+
+[service]
+cmd = "/usr/bin/sp3-boot-promote"
+type = "oneshot_async"
+"""
+
+[[files]]
+path = "/usr/bin/sp3-boot-promote"
+mode = 0o755
+data = '''
+#!/usr/bin/env bash
+# Redox grep rejects '^...' patterns (exit 2), so match in bash
+try=0
+while IFS= read -r line; do [ "$line" = "BOOT_TRY=1" ] && try=1; done < /scheme/sys/env
+[ "$try" = 1 ] || exit 0
+B=/usr/lib/boot
+sleep 60
+# Promote only a system that is really usable. A new kernel once booted with broken sockets (#18) and another
+# starved every service after the first CPU-hog phase, both passed an uptime-only check. So: (1) sshd must
+# answer with its banner on a local TCP connection, (the at-boot hog burst was dropped: it starved even the stable kernel, #18). `touch /etc/promote-no-net-check` skips all of it.
+sp3_banner() {
+    # a local connect to :22 that returns "SSH-..." within 5 s
+    local line=""
+    exec 3<>/scheme/tcp/127.0.0.1:22 2>/dev/null || return 1
+    read -t 5 -u 3 line
+    exec 3<&- 2>/dev/null
+    case "$line" in SSH-*) return 0 ;; *) return 1 ;; esac
+}
+sp3_banner_retry() {
+    local i
+    for i in 1 2 3 4 5 6; do
+        if sp3_banner; then return 0; fi
+        sleep 10
+    done
+    return 1
+}
+if [ ! -e /etc/promote-no-net-check ]; then
+    if ! sp3_banner_retry; then
+        echo "sp3-boot-promote: ssh banner check failed, NOT promoting" >> /var/log/boot-promote.log 2>/dev/null
+        exit 0
+    fi
+fi
+# renames only (no 29 MB copy on the SD): stable -> .prev, .try -> stable
+for f in kernel initfs; do
+    if [ -f $B/$f.try ]; then
+        rm -f $B/$f.prev
+        mv $B/$f $B/$f.prev
+        mv $B/$f.try $B/$f
+        echo "sp3-boot-promote: promoted $f.try" >> /var/log/boot-promote.log 2>/dev/null
+    fi
+done
+'''
 
 # Diagnostic snapshot to the boot stick (tools/sp3/sp3-diag; keep in sync).
 [[files]]

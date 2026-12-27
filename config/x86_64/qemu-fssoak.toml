@@ -1,0 +1,90 @@
+# #35: redoxfs upstream-async + SP3 patches soak. Concurrent writers/readers with md5 checks, truncate/recreate/rewrite
+# stale-page checks (exec of a rewritten binary, cat after O_TRUNC), cache pressure with REDOXFS_CACHE_MB small.
+include = ["../minimal.toml"]
+
+[general]
+filesystem_size = 1536
+
+[packages]
+bash = {}
+coreutils = {}
+base = "local"
+relibc = "source"
+kernel = "source"
+bootloader = "source"
+redoxfs = "source"
+
+[[files]]
+path = "/usr/lib/init.d/97_fssoak.service"
+data = '''
+[unit]
+description = "redoxfs soak"
+
+[service]
+cmd = "/usr/bin/fssoak"
+type = "oneshot_async"
+'''
+
+[[files]]
+path = "/usr/bin/fssoak"
+mode = 0o755
+data = '''
+#!/usr/bin/env bash
+log() { echo "$(date +%T) $@" > /scheme/debug/no-preserve; }
+sleep 10
+D=/root/soak
+mkdir -p $D
+log "FSSOAK start"
+fail=0
+bad() { log "FSSOAK FAIL: $*"; fail=$((fail+1)); }
+
+# 1. big file write + md5 + copy readback (cache bigger than file and smaller)
+head -c 40000000 /dev/urandom > $D/big
+m1=$(md5sum < $D/big)
+cp $D/big $D/big2; m2=$(md5sum < $D/big2)
+[ "$m1" = "$m2" ] || bad "big copy"
+
+log "FSSOAK stage1 done fail=$fail"
+# 2. rewrite same path repeatedly (stale page check): content changes each round, exec + cat must see new bytes
+for i in $(seq 1 60); do
+    printf '#!/bin/sh\necho v%s\n' $i > $D/prog
+    chmod 755 $D/prog
+    out=$($D/prog)
+    [ "$out" = "v$i" ] || bad "exec stale: round $i got '$out'"
+    got=$(cat $D/prog | md5sum); exp=$(printf '#!/bin/sh\necho v%s\n' $i | md5sum)
+    [ "$got" = "$exp" ] || bad "cat stale round $i"
+    rm -f $D/prog
+done
+log "FSSOAK stage2 rewrite/recreate done fail=$fail"
+
+# 3. truncate / O_TRUNC cycles
+for i in $(seq 1 60); do
+    head -c $((100000+i)) /dev/urandom > $D/t
+    e=$(md5sum < $D/t)
+    : > $D/t
+    [ "$(stat -c %s $D/t)" = "0" ] || bad "truncate size round $i"
+    cat $D/t | wc -c | grep -q '^ *0$' || bad "stale read after truncate round $i"
+    if [ $((i % 15)) = 0 ]; then cp $D/big2 $D/t; [ "$(md5sum < $D/t)" = "$m1" ] || bad "copy after truncate round $i"; fi
+done
+log "FSSOAK stage3 truncate done fail=$fail"
+
+# 4. concurrent writers/readers, several processes
+for w in 1 2 3 4; do
+    ( for i in $(seq 1 25); do
+        head -c 2000000 /dev/urandom > $D/w$w.$i
+        a=$(md5sum < $D/w$w.$i); cp $D/w$w.$i $D/c$w.$i; b=$(md5sum < $D/c$w.$i)
+        [ "$a" = "$b" ] || echo "FSSOAK FAIL: concurrent w$w.$i" > /scheme/debug/no-preserve
+        rm -f $D/w$w.$i $D/c$w.$i
+      done ) &
+done
+wait
+log "FSSOAK stage4 concurrent done"
+
+# 5. many small files + dir churn
+mkdir -p $D/d; for i in $(seq 1 400); do echo $i > $D/d/f$i; done
+n=$(ls $D/d | wc -l); [ "$n" = 400 ] || bad "dir count $n"
+for i in $(seq 1 400); do [ "$(cat $D/d/f$i)" = "$i" ] || bad "small f$i"; done
+rm -rf $D/d
+sync
+log "FSSOAK DONE fail=$fail"
+'''

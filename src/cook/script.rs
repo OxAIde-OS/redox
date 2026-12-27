@@ -89,10 +89,10 @@ function GNU_CONFIG_GET {
 REDOXER_RUSTFLAGS_KEY=${REDOXER_RUSTFLAGS_KEY:-RUSTFLAGS}
 
 # Bash error hook
-error_hook() { 
-    local ec=$?; 
-    echo "Cookbook error : failed at line $1 with code $ec" >&2; 
-    echo "Error command  : $BASH_COMMAND" >&2; 
+error_hook() {
+    local ec=$?;
+    echo "Cookbook error : failed at line $1 with code $ec" >&2;
+    echo "Error command  : $BASH_COMMAND" >&2;
     [ -z "${COOKBOOK_VERBOSE_CMD}" ] && echo "Add 'export COOKBOOK_VERBOSE_CMD=1' in .config to see more" >&2;
     exit "$ec";
 }
@@ -466,8 +466,12 @@ strip_directory() {
   find "$target_dir" -type f -print0 | while IFS= read -r -d '' file; do
     # check magic bytes for elf and ar before stripping
     local magic_bytes="$(od -An -t x1 -N 4 "$file" | tr -d ' \n')"
-    if [[ "$magic_bytes" = "7f454c46" || "$magic_bytes" = "213c6172" ]]; then
-      "${STRIP}" ${STRIP_ARGS} "$file"
+    if [[ "$magic_bytes" = "7f454c46" ]]; then
+      "${STRIP}" ${STRIP_ARGS} "$file" || [ -n "${COOKBOOK_CROSS_TARGET:-}" ]
+    fi
+    if [[ "$magic_bytes" = "213c6172" ]]; then
+      # this can fail in lto-ed static lib and rlib
+      "${STRIP}" ${STRIP_ARGS} "$file" || true
     fi
   done
 }

@@ -1,0 +1,8 @@
+[package]
+description = "dlopen regression test: a failed RTLD_GLOBAL dlopen must not poison the global scope"
+
+[source]
+path = "recipes/tests/dlopen-test/project"
+
+[build]
+template = "cargo"

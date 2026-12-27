@@ -1,0 +1,39 @@
+# QEMU image for old-tracker#33 bring-up: runs gpustream (software GL here) and streams 30 frames
+# of 1280x800 BGRA to 10.0.2.2:5600 (the QEMU host). Receiver: `nc -l 5600 > frames.raw`.
+include = ["../minimal.toml"]
+
+[general]
+filesystem_size = 1024
+
+[packages]
+bash = {}
+base = "local"
+relibc = "source"
+kernel = "source"
+bootloader = "source"
+redoxfs = "source"
+mesa = "source"
+gpustream = {}
+
+[[files]]
+path = "/usr/lib/init.d/97_gpustream.service"
+data = '''
+[unit]
+description = "gpustream test"
+
+[service]
+cmd = "/usr/bin/gpustream-test"
+type = "oneshot_async"
+'''
+
+[[files]]
+path = "/usr/bin/gpustream-test"
+mode = 0o755
+data = '''
+#!/usr/bin/env bash
+log() { echo "$@" > /scheme/debug/no-preserve; }
+sleep 15
+log "GPUSTREAM-TEST start"
+LIBGL_ALWAYS_SOFTWARE=1 EGL_PLATFORM=surfaceless gpustream 10.0.2.2 5600 10 30 2>&1 | while IFS= read -r l; do log "GS $l"; done
+log "GPUSTREAM-TEST done"
+'''

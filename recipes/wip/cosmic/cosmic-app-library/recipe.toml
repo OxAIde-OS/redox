@@ -1,6 +1,6 @@
 #TODO fix bad wayland performance
 [source]
-git = "https://github.com/jackpot51/cosmic-app-library"
+git = "https://github.com/OxAIde-OS/cosmic-app-library.git"
 branch = "redox"
 shallow_clone = true
 [build]

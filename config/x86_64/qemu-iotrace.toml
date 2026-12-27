@@ -1,0 +1,32 @@
+# Test image for the relibc I/O trace (old-tracker#20): sshd as in qemu-sshd plus a service that runs a few
+# commands with SP3_IOTRACE set and dumps the trace files to the serial console.
+include = ["qemu-sshd.toml"]
+
+[[files]]
+path = "/usr/lib/init.d/98_iotrace.service"
+data = '''
+[unit]
+description = "iotrace test"
+
+[service]
+cmd = "/usr/bin/iotrace-test"
+type = "oneshot_async"
+'''
+
+[[files]]
+path = "/usr/bin/iotrace-test"
+mode = 0o755
+data = '''
+#!/usr/bin/env bash
+sleep 25
+echo "IOTRACE-TEST begin"
+export SP3_IOTRACE=/tmp/io
+ls /etc > /dev/null
+cat /etc/passwd > /dev/null
+bash -c 'ls /usr/bin | head -3'
+sleep 2
+env | grep SP3
+echo hello > /tmp/io.manual; ls -l /tmp
+for f in /tmp/io.*; do echo "== $f"; head -12 $f; done
+echo "IOTRACE-TEST end"
+'''
