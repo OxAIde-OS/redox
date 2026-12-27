@@ -246,13 +246,15 @@ end_session() {
         while read -r p; do kill $p 2>/dev/null; done < $LOGD/session.pids
     fi
     [ -f $LOGD/sp3-launcher.pid ] && kill $(cat $LOGD/sp3-launcher.pid) 2>/dev/null
-    collect_session_pids
+    # never sweep a root session: it would hit system daemons started after login
+    [ "$UID_" = 0 ] && FOUND_PIDS="" || collect_session_pids
     for p in $FOUND_PIDS; do
         kill -TERM "$p" 2>/dev/null && killed=1
     done
     if [ "$killed" = 1 ]; then
         sleep 2
-        collect_session_pids
+        # never sweep a root session: it would hit system daemons started after login
+    [ "$UID_" = 0 ] && FOUND_PIDS="" || collect_session_pids
         for p in $FOUND_PIDS; do
             kill -KILL "$p" 2>/dev/null
         done
