@@ -1,0 +1,32 @@
+--- a/src/egl/drivers/dri2/platform_surfaceless.c	2026-12-23 16:07:18.316860171 -0600
++++ b/src/egl/drivers/dri2/platform_surfaceless.c
+@@ -35,6 +35,9 @@
+ 
+ #ifdef __redox__
+ #include <orbital.h>
++/* i5: re-read the Orbital window size and remap its buffer after a resize (new liborbital;
++ * weak so an older liborbital still loads) */
++#pragma weak orb_window_resync
+ #endif
+ 
+ #include "egl_dri2.h"
+@@ -320,6 +323,8 @@
+       if (dri2_dpy->image->queryImage(img, __DRI_IMAGE_ATTRIB_MODIFIER_UPPER, &mod_hi) &&
+           dri2_dpy->image->queryImage(img, __DRI_IMAGE_ATTRIB_MODIFIER_LOWER, &mod_lo))
+          mod = ((unsigned long long)(unsigned)mod_hi << 32) | (unsigned)mod_lo;
++      _eglLog(_EGL_WARNING, "redox window dma-buf slot %d: %dx%d fourcc %#x stride %d offset %d modifier %#llx",
++              cur, s->base.Width, s->base.Height, (unsigned)fourcc, stride, offset, mod);
+       char cmd[160];
+       int n = snprintf(cmd, sizeof cmd, "X,B,%d,%d,%d,%u,%d,%d,%llu", cur,
+                        s->base.Width, s->base.Height, (unsigned)fourcc,
+@@ -375,6 +380,10 @@
+ 
+    struct dri2_egl_context *dri2_ctx = dri2_egl_context(ctx);
+    int w = dri2_surf->base.Width, h = dri2_surf->base.Height;
++   /* The window object made from the fd caches its size and mapping; the client's resize events
++    * never reach it, so re-sync before reading the size and the data pointer. */
++   if (orb_window_resync)
++      orb_window_resync(dri2_surf->orb_window);
+    int ww = orb_window_width(dri2_surf->orb_window);
+    int wh = orb_window_height(dri2_surf->orb_window);
+    char *dst = (char *)orb_window_data(dri2_surf->orb_window);

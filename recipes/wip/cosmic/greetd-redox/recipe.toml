@@ -1,0 +1,8 @@
+[package]
+description = "greetd-compatible login daemon (redox_users authentication) for cosmic-greeter without Orbital"
+
+[source]
+path = "recipes/wip/cosmic/greetd-redox/project"
+
+[build]
+template = "cargo"

@@ -343,3 +343,25 @@ the new Redox image), B6 (how to share the SSD with linux-host), and pairing tes
   in `SP3-HANDOFF.md`, 2026-11-11). The Wi-Fi address is `.121`, not
   `.125`.
 - `MESA-PORT.md`: its milestones 1–4 are now the fallback plan (§6).
+
+## Networking failover — DONE 2026-11-15 (verified on the SP3)
+
+- netstack uses every `network.*` adapter at once (wired `ethN`, Wi-Fi
+  `wlanN`, names kept per MAC), rescans every 2 s (hot-plug), drops
+  adapters that vanish or keep failing. Routes: link up > longest prefix
+  > metric (eth 100, wlan 600); replies stay on their interface.
+- Drivers report carrier in `/scheme/network.*/link` (axged, e1000d,
+  mrvl8897d); a replugged adapter re-registers as NAME-2.. when the dead
+  driver's name is still taken.
+- dhcpd -d: per-interface leases, re-DHCP when a link returns, renewals;
+  DHCP broadcasts leave only through their own interface.
+- Kernel: calls to a scheme whose daemon died fail with ENODEV instead of
+  hanging forever (was the `ifconfig` hang after unplugging the dongle).
+- netstack no longer spins: listening TCP sockets reported readable all
+  the time (sshd + netstack ~70% CPU).
+- Hardware test: eth0 .234 + wlan0 .121 at boot; cable pull -> eth0 down,
+  ssh over Wi-Fi throughout; dongle pull/replug -> eth0 back with .234.
+- net-guard (`/usr/lib/net-guard.sh`): network experiments roll back by
+  themselves (see SP3-HANDOFF.md).
+Open: Wi-Fi does not re-associate after a drop (mrvl8897d reports link
+down only); fixed DHCP leases for both MACs are still a user-side task.

@@ -422,8 +422,13 @@ fn repo_inner(config: &CliConfig, command: &CliCommand, recipe: &CookRecipe) -> 
                 flush_pty(&mut logger);
                 let log_path =
                     log_path.join(format!("{}/{}.log", recipe.target, recipe.name.name()));
+                let log_sym = recipe.target_dir().join("build.log");
                 status_tx
-                    .send(StatusUpdate::FlushLog(recipe.name.clone(), log_path))
+                    .send(StatusUpdate::FlushLog(
+                        recipe.name.clone(),
+                        log_path,
+                        log_sym,
+                    ))
                     .unwrap_or_default();
                 if dump_fail_logs && result.is_err() {
                     status_tx
@@ -661,7 +666,7 @@ fn parse_args(args: Vec<String>) -> Result<(CliConfig, CliCommand, Vec<CookRecip
                     default_rule
                 };
 
-                if matches!(rule, RecipeRule::Source | RecipeRule::Local) {
+                if matches!(rule, RecipeRule::Source) {
                     source_names.push(recipe_name);
                 } else if rule == RecipeRule::Binary {
                     binary_names.push(recipe_name);
@@ -959,6 +964,14 @@ fn handle_cook(
             }
         }
     }
+
+    if !config.cook.tui && !config.cook.logs {
+        let log_path = target_dir.join("build.log");
+        if log_path.is_symlink() {
+            remove_all(&log_path)?;
+        }
+    }
+
     Ok(build_result.cached)
 }
 
@@ -1032,19 +1045,19 @@ fn handle_push(recipes: &Vec<CookRecipe>, config: &CliConfig) -> Result<()> {
         let r = match item.entry {
             WalkTreeEntry::Built(_) => {
                 let config = PUSH_CONFIG.get().unwrap();
-                let install_path = &config.sysroot_dir;
+                let install_path = pkg::PathIndex::from_base_path(config.sysroot_dir.clone());
                 let archive_path = item.recipe.stage_paths().1;
                 let mut state = if !config.no_metadata {
-                    Some(PackageState::from_sysroot(install_path).map_err(Error::from)?)
+                    Some(PackageState::from_sysroot(&install_path).map_err(Error::from)?)
                 } else {
                     None
                 };
-                let r = package_handle_push(state.as_mut(), &archive_path, install_path);
+                let r = package_handle_push(state.as_mut(), &archive_path, &install_path.base_dir);
                 if matches!(r, Ok(false)) && state.is_some() {
                     state
                         .unwrap()
-                        .to_sysroot(install_path)
-                        .map_err(|e| Error::from_io_error(e, "Extracting package"))?;
+                        .to_sysroot(&install_path)
+                        .map_err(|e| Error::PackageBackend(e))?;
                 }
                 r
             }

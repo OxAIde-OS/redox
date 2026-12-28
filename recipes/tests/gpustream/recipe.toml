@@ -1,0 +1,172 @@
+[build]
+template = "custom"
+dependencies = ["mesa", "libdrm", "liborbital", "libwayland", "libffi", "expat", "zlib"]
+script = '''
+cat > gpustream.c <<'CEOF'
+// gpustream (old-tracker#33): render an animated pattern with the GPU (surfaceless EGL + GLES2),
+// read each frame back and send raw BGRA frames (W*H*4 bytes, back to back) over TCP.
+// usage: gpustream [host [port [fps [frames]]]]   default 10.0.2.2 5600 12 0(=forever)
+//        env GPUSTREAM_W / GPUSTREAM_H (default 1280x800), GPUSTREAM_FILE=path writes frames to a file instead of TCP.
+// The top-left 32 8x8 blocks encode the frame counter in binary (white=1) so drops/reordering are visible.
+#include <EGL/egl.h>
+#include <EGL/eglext.h>
+#include <GLES2/gl2.h>
+#include <GLES2/gl2ext.h>
+#include <arpa/inet.h>
+#include <errno.h>
+#include <netinet/in.h>
+#include <netinet/tcp.h>
+#include <stdio.h>
+#include <stdlib.h>
+#include <string.h>
+#include <sys/socket.h>
+#include <time.h>
+#include <unistd.h>
+
+static double now(void) { struct timespec t; clock_gettime(CLOCK_MONOTONIC, &t); return t.tv_sec + t.tv_nsec * 1e-9; }
+
+static GLuint sh(GLenum type, const char *src) {
+    GLuint s = glCreateShader(type);
+    glShaderSource(s, 1, &src, NULL);
+    glCompileShader(s);
+    GLint ok = 0; glGetShaderiv(s, GL_COMPILE_STATUS, &ok);
+    if (!ok) { char log[1024]; glGetShaderInfoLog(s, sizeof log, NULL, log); fprintf(stderr, "shader: %s\n", log); exit(1); }
+    return s;
+}
+
+static int connect_to(const char *host, int port) {
+    int s = socket(AF_INET, SOCK_STREAM, 0);
+    if (s < 0) return -1;
+    struct sockaddr_in a; memset(&a, 0, sizeof a);
+    a.sin_family = AF_INET; a.sin_port = htons(port);
+    if (inet_pton(AF_INET, host, &a.sin_addr) != 1) { close(s); return -1; }
+    if (connect(s, (struct sockaddr *)&a, sizeof a) < 0) { close(s); return -1; }
+    int one = 1; setsockopt(s, IPPROTO_TCP, TCP_NODELAY, &one, sizeof one);
+    return s;
+}
+
+static int send_all(int s, const unsigned char *p, size_t n) {
+    while (n) {
+        ssize_t w = write(s, p, n);
+        if (w < 0) { if (errno == EINTR) continue; return -1; }
+        if (w == 0) return -1;
+        p += w; n -= (size_t)w;
+    }
+    return 0;
+}
+
+int main(int argc, char **argv) {
+    const char *host = argc > 1 ? argv[1] : "10.0.2.2";
+    int port = argc > 2 ? atoi(argv[2]) : 5600;
+    int fps = argc > 3 ? atoi(argv[3]) : 12;
+    long frames = argc > 4 ? atol(argv[4]) : 0;
+    int W = getenv("GPUSTREAM_W") ? atoi(getenv("GPUSTREAM_W")) : 1280;
+    int H = getenv("GPUSTREAM_H") ? atoi(getenv("GPUSTREAM_H")) : 800;
+    const char *file = getenv("GPUSTREAM_FILE");
+    if (fps < 1) fps = 1;
+
+    PFNEGLGETPLATFORMDISPLAYEXTPROC gpd = (PFNEGLGETPLATFORMDISPLAYEXTPROC)eglGetProcAddress("eglGetPlatformDisplayEXT");
+    EGLDisplay d = gpd ? gpd(EGL_PLATFORM_SURFACELESS_MESA, EGL_DEFAULT_DISPLAY, NULL) : eglGetDisplay(EGL_DEFAULT_DISPLAY);
+    EGLint maj, min;
+    if (!eglInitialize(d, &maj, &min)) { fprintf(stderr, "eglInitialize failed 0x%x\n", eglGetError()); return 1; }
+    eglBindAPI(EGL_OPENGL_ES_API);
+    EGLConfig cfg; EGLint n = 0;
+    EGLint ca[] = {EGL_RENDERABLE_TYPE, EGL_OPENGL_ES2_BIT, EGL_NONE};
+    if (!eglChooseConfig(d, ca, &cfg, 1, &n) || n < 1) { fprintf(stderr, "no EGL config\n"); return 1; }
+    EGLint xa[] = {EGL_CONTEXT_CLIENT_VERSION, 2, EGL_NONE};
+    EGLContext c = eglCreateContext(d, cfg, EGL_NO_CONTEXT, xa);
+    if (c == EGL_NO_CONTEXT || !eglMakeCurrent(d, EGL_NO_SURFACE, EGL_NO_SURFACE, c)) { fprintf(stderr, "context failed 0x%x\n", eglGetError()); return 1; }
+    fprintf(stderr, "gpustream: GL_RENDERER '%s' GL_VERSION '%s' %dx%d @%d fps\n", glGetString(GL_RENDERER), glGetString(GL_VERSION), W, H, fps);
+
+    const char *exts = (const char *)glGetString(GL_EXTENSIONS);
+    int have_bgra = exts && strstr(exts, "GL_EXT_read_format_bgra");
+
+    // offscreen render target
+    GLuint tex, fbo;
+    glGenTextures(1, &tex);
+    glBindTexture(GL_TEXTURE_2D, tex);
+    glTexImage2D(GL_TEXTURE_2D, 0, GL_RGBA, W, H, 0, GL_RGBA, GL_UNSIGNED_BYTE, NULL);
+    glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MIN_FILTER, GL_NEAREST);
+    glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MAG_FILTER, GL_NEAREST);
+    glGenFramebuffers(1, &fbo);
+    glBindFramebuffer(GL_FRAMEBUFFER, fbo);
+    glFramebufferTexture2D(GL_FRAMEBUFFER, GL_COLOR_ATTACHMENT0, GL_TEXTURE_2D, tex, 0);
+    if (glCheckFramebufferStatus(GL_FRAMEBUFFER) != GL_FRAMEBUFFER_COMPLETE) { fprintf(stderr, "fbo incomplete\n"); return 1; }
+    glViewport(0, 0, W, H);
+
+    const char *vs = "attribute vec2 p; varying vec2 uv; void main(){ uv = p*0.5+0.5; gl_Position = vec4(p,0.0,1.0); }";
+    const char *fs =
+        "precision mediump float; varying vec2 uv; uniform float t;\n"
+        "void main(){\n"
+        "  vec3 col = 0.5 + 0.5*cos(6.2831*(uv.x + 0.25*t) + vec3(0.0, 2.1, 4.2));\n"
+        "  float chk = mod(floor(uv.x*32.0 - t*4.0) + floor(uv.y*20.0), 2.0);\n"
+        "  col *= 0.65 + 0.35*chk;\n"
+        "  float bar = step(abs(uv.x - fract(t*0.3)), 0.01);\n"
+        "  col = mix(col, vec3(1.0), bar);\n"
+        "  gl_FragColor = vec4(col, 1.0);\n"
+        "}\n";
+    GLuint prog = glCreateProgram();
+    glAttachShader(prog, sh(GL_VERTEX_SHADER, vs));
+    glAttachShader(prog, sh(GL_FRAGMENT_SHADER, fs));
+    glBindAttribLocation(prog, 0, "p");
+    glLinkProgram(prog);
+    glUseProgram(prog);
+    GLint ut = glGetUniformLocation(prog, "t");
+    static const GLfloat quad[] = {-1,-1, 1,-1, -1,1, 1,1};
+    glEnableVertexAttribArray(0);
+    glVertexAttribPointer(0, 2, GL_FLOAT, GL_FALSE, 0, quad);
+    glEnable(GL_SCISSOR_TEST);
+
+    size_t fsz = (size_t)W * H * 4;
+    unsigned char *buf = malloc(fsz);
+    if (!buf) return 1;
+    FILE *ff = file ? fopen(file, "wb") : NULL;
+    int sock = -1;
+    double t0 = now(), next = t0, tl = t0;
+    long sent = 0, lastcount = 0;
+    for (long i = 0; frames == 0 || i < frames; i++) {
+        glScissor(0, 0, W, H);
+        glUniform1f(ut, (float)(now() - t0));
+        glDrawArrays(GL_TRIANGLE_STRIP, 0, 4);
+        // frame counter blocks (bottom-left in GL = flipped later; drawn with scissor clears)
+        for (int b = 0; b < 32; b++) {
+            int bit = (i >> b) & 1;
+            glScissor(b * 8, 0, 8, 8);
+            glClearColor(bit, bit, bit, 1);
+            glClear(GL_COLOR_BUFFER_BIT);
+        }
+        glScissor(0, 0, W, H);
+        glFinish();
+        // read back; GL origin is bottom-left, so flip rows into the buffer
+        // (read into the top part then flip row by row via per-row reads would be slow; read whole, flip after)
+        GLenum fmt = have_bgra ? GL_BGRA_EXT : GL_RGBA;
+        glReadPixels(0, 0, W, H, fmt, GL_UNSIGNED_BYTE, buf);
+        if (!have_bgra) for (size_t k = 0; k < fsz; k += 4) { unsigned char r = buf[k]; buf[k] = buf[k + 2]; buf[k + 2] = r; }
+        // vertical flip in place
+        for (int y = 0; y < H / 2; y++) {
+            unsigned char *a = buf + (size_t)y * W * 4, *b2 = buf + (size_t)(H - 1 - y) * W * 4;
+            for (size_t k = 0; k < (size_t)W * 4; k++) { unsigned char tmp = a[k]; a[k] = b2[k]; b2[k] = tmp; }
+        }
+        if (ff) { fwrite(buf, 1, fsz, ff); sent++; }
+        else {
+            while (sock < 0) {
+                sock = connect_to(host, port);
+                if (sock < 0) { fprintf(stderr, "gpustream: connect %s:%d failed (errno %d), retry\n", host, port, errno); sleep(2); }
+                else fprintf(stderr, "gpustream: connected to %s:%d\n", host, port);
+            }
+            if (send_all(sock, buf, fsz) < 0) { fprintf(stderr, "gpustream: send failed (errno %d), reconnecting\n", errno); close(sock); sock = -1; }
+            else sent++;
+        }
+        double t = now();
+        if (t - tl >= 5.0) { fprintf(stderr, "gpustream: %ld frames sent, %.1f fps\n", sent, (sent - lastcount) / (t - tl)); tl = t; lastcount = sent; }
+        next += 1.0 / fps;
+        double wait = next - now();
+        if (wait > 0) usleep((useconds_t)(wait * 1e6)); else next = now();
+    }
+    if (ff) fclose(ff);
+    return 0;
+}
+CEOF
+mkdir -p "${COOKBOOK_STAGE}/usr/bin"
+${GNU_TARGET}-gcc -O2 -I"${COOKBOOK_SYSROOT}/usr/include" -o "${COOKBOOK_STAGE}/usr/bin/gpustream" gpustream.c -L"${COOKBOOK_SYSROOT}/usr/lib" -lEGL -lGLESv2 -lgbm -lglapi -lwayland-server -lwayland-client -lorbital -ldrm -lffi -lexpat -lz
+'''
