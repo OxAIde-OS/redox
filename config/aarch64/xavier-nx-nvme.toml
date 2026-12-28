@@ -1,0 +1,7 @@
+# Jetson Xavier NX, RedoxFS root on the NVMe partition 'redox' (nvme0n1p6): same packages as
+# xavier-nx, but the filesystem is not loaded into RAM, so it can be larger. The RedoxFS
+# partition of the image is copied to p6; the bootloader picks it by GPT GUID (redox-root.cfg).
+include = ["xavier-nx.toml"]
+
+[general]
+filesystem_size = 1024
