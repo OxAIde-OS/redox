@@ -4,7 +4,8 @@
 # Generates a new IMAGE_BUILD_ID (<git short hash>-<uuid>) and writes
 #   BUILD_DIR/image-id      the ID alone (what board scripts expect)
 #   BUILD_DIR/build-id.toml an installer config that includes FILESYSTEM_CONFIG and adds the rootfs files
-#                           /etc/build-id and /etc/build-info
+#                           /etc/build-id and /etc/build-info, and the SSH public keys from the local, gitignored
+#                           file config/local/authorized_keys (or $LOCAL_AUTHORIZED_KEYS) if it exists
 # /etc/build-info lists the date, the config, the repo commits and the IDs of the kernel, bootloader and initfs the image
 # is assembled from (read from the staged files), so init can tell at boot when a part does not belong to this image.
 # Host-side script (sh, but may use sed/awk/grep).
@@ -80,6 +81,33 @@ repo() { # name
     echo "$1 $s"
 }
 
+# Local SSH keys (OxAIde-OS/redox#26): the configs do not carry any key. If the gitignored file exists, install it as
+# the authorized_keys of the users the config lets log in over SSH: /home/user when sshd uses AuthorizedKeysFile,
+# /home/root when the config allows root login by key. The config's include chain is searched for both.
+KEYS=${LOCAL_AUTHORIZED_KEYS:-$ROOT/config/local/authorized_keys}
+config_text() { # config file and everything it includes (include paths are relative to the including file)
+    cat "$1"
+    sed -n 's/^include *= *\[\(.*\)\].*/\1/p' "$1" | tr ',' '\n' | sed 's/^[ "]*//; s/[ "]*$//' | while read -r inc; do
+        [ -n "$inc" ] && config_text "$(dirname "$1")/$inc"
+    done
+}
+keyfile_entry() { # path uid gid
+    echo
+    echo "[[files]]"
+    echo "path = \"$1\""
+    echo "data = '''"
+    cat "$KEYS"
+    echo "'''"
+    echo "mode = 0o600"
+    echo "postinstall = true"
+    echo "uid = $2"
+    echo "gid = $3"
+}
+if [ -f "$KEYS" ]; then
+    grep -q "'''" "$KEYS" && { echo "image-build-id: $KEYS must not contain three single quotes"; exit 1; }
+    CFGTXT=$(config_text "$CONFIG")
+fi
+
 mkdir -p "$BUILD"
 printf '%s\n' "$ID" > "$BUILD/image-id"
 {
@@ -107,5 +135,10 @@ printf '%s\n' "$ID" > "$BUILD/image-id"
     echo "redox $short"
     for r in kernel base relibc redoxfs bootloader; do repo $r; done
     echo "'''"
+    if [ -f "$KEYS" ]; then
+        printf '%s\n' "$CFGTXT" | grep -q '^AuthorizedKeysFile' && keyfile_entry /home/user/.ssh/authorized_keys 1000 1000
+        printf '%s\n' "$CFGTXT" | grep -Eq '^PermitRootLogin +(yes|prohibit-password|without-password)' && keyfile_entry /home/root/.ssh/authorized_keys 0 0
+        true
+    fi
 } > "$BUILD/build-id.toml"
 echo "image build id $ID (kernel $KID, bootloader $BID, live bootloader $LBID${BIOSID:+, bios $BIOSID}${LBIOSID:+, live bios $LBIOSID}, initfs $IID)"
