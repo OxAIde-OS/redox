@@ -94,16 +94,6 @@ postinstall = true
 uid = 1000
 gid = 1000
 
-[[files]]
-path = "/home/user/.ssh/authorized_keys"
-data = """
-ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAII8f4jy4Hydb82aU7oVQ73A5aCZ0FO5P6J65VjXe7r5e user@bazzite
-"""
-mode = 0o600
-postinstall = true
-uid = 1000
-gid = 1000
-
 # Generate any missing host keys on first boot, then run sshd.
 [[files]]
 path = "/usr/lib/init.d/20_ssh-keygen.service"
@@ -142,12 +132,3 @@ postinstall = true
 uid = 0
 gid = 0
 
-[[files]]
-path = "/home/root/.ssh/authorized_keys"
-data = """
-ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAII8f4jy4Hydb82aU7oVQ73A5aCZ0FO5P6J65VjXe7r5e user@bazzite
-"""
-mode = 0o600
-postinstall = true
-uid = 0
-gid = 0
