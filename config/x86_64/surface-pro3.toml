@@ -1027,6 +1027,12 @@ while IFS= read -r line; do [ "$line" = "BOOT_TRY=1" ] && try=1; done < /scheme/
 [ "$try" = 1 ] || exit 0
 B=/usr/lib/boot
 sleep 60
+# One-shot skip for diagnostic try-boots: `touch /etc/boot-promote.skip` before the reboot.
+if [ -e /etc/boot-promote.skip ]; then
+    rm -f /etc/boot-promote.skip
+    echo "sp3-boot-promote: skip marker found, NOT promoting" >> /var/log/boot-promote.log 2>/dev/null
+    exit 0
+fi
 # Promote only a system that is really usable. A new kernel once booted with broken sockets (#18) and another
 # starved every service after the first CPU-hog phase, both passed an uptime-only check. So: (1) sshd must
 # answer with its banner on a local TCP connection, (the at-boot hog burst was dropped: it starved even the stable kernel, #18). `touch /etc/promote-no-net-check` skips all of it.
