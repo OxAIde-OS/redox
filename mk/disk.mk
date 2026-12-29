@@ -13,7 +13,8 @@ else
 	FILESYSTEM_SIZE=$(shell $(INSTALLER) --filesystem-size -c $(FILESYSTEM_CONFIG)); \
 	fi && \
 	truncate -s "$$FILESYSTEM_SIZE"m $@.partial
-	umask 022 && $(INSTALLER) $(INSTALLER_OPTS) -c $(FILESYSTEM_CONFIG) $@.partial
+	scripts/image-local-keys.sh $(BUILD) $(FILESYSTEM_CONFIG)
+	umask 022 && $(INSTALLER) $(INSTALLER_OPTS) -c $(BUILD)/local-keys.toml $@.partial
 	mv $@.partial $@
 endif
 
@@ -29,7 +30,8 @@ else
 	FILESYSTEM_SIZE=$(shell $(INSTALLER) --filesystem-size -c $(FILESYSTEM_CONFIG)); \
 	fi && \
 	truncate -s "$$FILESYSTEM_SIZE"m $@.partial
-	umask 022 && $(INSTALLER) $(INSTALLER_OPTS) -c $(FILESYSTEM_CONFIG) --write-bootloader="$(BUILD)/bootloader-live.efi" --live $@.partial
+	scripts/image-local-keys.sh $(BUILD) $(FILESYSTEM_CONFIG)
+	umask 022 && $(INSTALLER) $(INSTALLER_OPTS) -c $(BUILD)/local-keys.toml --write-bootloader="$(BUILD)/bootloader-live.efi" --live $@.partial
 	mv $@.partial $@
 	cp redox.ipxe $(BUILD)/redox.ipxe
 endif
@@ -52,7 +54,8 @@ else
 	$(REDOXFS) $@.partial $(MOUNT_DIR)
 	sleep 1
 	pgrep redoxfs
-	umask 022 && $(INSTALLER) $(INSTALLER_OPTS) -c $(FILESYSTEM_CONFIG) $(MOUNT_DIR)
+	scripts/image-local-keys.sh $(BUILD) $(FILESYSTEM_CONFIG)
+	umask 022 && $(INSTALLER) $(INSTALLER_OPTS) -c $(BUILD)/local-keys.toml $(MOUNT_DIR)
 	sync
 	-$(FUMOUNT) $(MOUNT_DIR) || true
 	rm -rf $(MOUNT_DIR)
