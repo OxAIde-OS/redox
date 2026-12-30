@@ -5,9 +5,9 @@
 [source]
 # Must be the commit the installed libEGL was built from (v4, git-9850ea1ad7): Mesa refuses a DRI driver whose
 # build id differs from libEGL's ("DRI driver not from this Mesa build").
-git = "https://gitlab.redox-os.org/redox-os/mesa.git"
-rev = "9850ea1ad7d687240757ebf9a73760ceb4ba28a9"
-patches = ["sp3-intel.patch", "sp3-egl-window.patch", "sp3-loader-redox.patch"]
+git = "https://github.com/OxAIde-OS/mesa.git"
+branch = "oxaide-os"
+rev = "863c3a122cadc15bf04d1c9282bb6810ac6b8adc"
 
 [package]
 description = "Mesa gallium drivers (crocus, softpipe) built without LLVM, in /usr/lib/dri-nollvm"

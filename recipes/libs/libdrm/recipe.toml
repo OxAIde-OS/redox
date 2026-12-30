@@ -2,9 +2,9 @@
 description = "Userspace library for Linux Display Rendering Manager"
 
 [source]
-tar = "https://gitlab.freedesktop.org/mesa/libdrm/-/archive/libdrm-2.4.125/libdrm-libdrm-2.4.125.tar.gz"
-blake3 = "33e6448252639f4ff8a8cd30129b335c5d85356c1c93f8d77a79221003b14f66"
-patches = ["redox.patch"]
+git = "https://github.com/OxAIde-OS/libdrm.git"
+branch = "oxaide-os"
+rev = "9612924c2a95603f4a5496abc172dd1ca1165d79"
 
 [build]
 template = "meson"

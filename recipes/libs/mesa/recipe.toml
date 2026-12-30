@@ -4,11 +4,10 @@ description = "OpenGL and Vulkan CPU and GPU drivers, and also drivers for other
 dependencies = ["liborbital", "libwayland", "libffi", "expat", "libdrm"]
 
 [source]
-git = "https://gitlab.redox-os.org/redox-os/mesa.git"
+git = "https://github.com/OxAIde-OS/mesa.git"
+branch = "oxaide-os"
 upstream = "https://gitlab.freedesktop.org/mesa/mesa"
-rev = "9850ea1ad7d687240757ebf9a73760ceb4ba28a9"
-# i915d render node: crocus/iris on Redox (SP3 fork)
-patches = ["sp3-intel.patch", "sp3-egl-window.patch", "sp3-loader-redox.patch", "sp3-egl-b2fix.patch"]
+rev = "863c3a122cadc15bf04d1c9282bb6810ac6b8adc"
 [build]
 template = "custom"
 dependencies = [
