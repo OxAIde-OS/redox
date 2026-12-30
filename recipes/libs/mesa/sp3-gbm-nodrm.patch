@@ -1,5 +1,5 @@
---- a/src/gbm/backends/dri/gbm_dri.c	2026-12-29 18:15:43.785241633 -0600
-+++ b/src/gbm/backends/dri/gbm_dri.c	2026-12-29 18:15:58.039496836 -0600
+--- a/src/gbm/backends/dri/gbm_dri.c
++++ b/src/gbm/backends/dri/gbm_dri.c
 @@ -1303,6 +1303,7 @@
     struct gbm_dri_device *dri;
     int ret;
@@ -28,3 +28,16 @@
     if (!force_sw) {
        ret = dri_screen_create(dri);
        if (ret)
+@@ -1368,6 +1373,12 @@
+    if (ret)
+       goto err_dri;
+ 
++   /* A software DRI driver chosen by name (MESA_LOADER_DRIVER_OVERRIDE=kms_swrast, or the loader's own
++    * pick) is as much a software device as the fallback above: libEGL must not look for a render-only
++    * device for it (queryCompatibleRenderOnlyDeviceFd does not exist in that driver). */
++   if (dri->driver_name && strcmp(dri->driver_name, "kms_swrast") == 0)
++      dri->software = true;
++
+    return &dri->base;
+ 
+ err_dri:
