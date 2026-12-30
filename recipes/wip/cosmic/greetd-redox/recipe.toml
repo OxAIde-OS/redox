@@ -2,7 +2,9 @@
 description = "greetd-compatible login daemon (redox_users authentication) for cosmic-greeter without Orbital"
 
 [source]
-path = "recipes/wip/cosmic/greetd-redox/project"
+git = "https://github.com/OxAIde-OS/greetd-redox.git"
+branch = "oxaide-os"
+rev = "4f6f3ca023175b6724f9e758d742a53c22a5b27f"
 
 [build]
 template = "cargo"

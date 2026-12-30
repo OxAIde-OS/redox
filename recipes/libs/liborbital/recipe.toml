@@ -2,7 +2,9 @@
 description = "C bindings to the Orbital client library"
 
 [source]
-git = "https://gitlab.redox-os.org/redox-os/liborbital.git"
+git = "https://github.com/OxAIde-OS/liborbital.git"
+branch = "oxaide-os"
+rev = "a7079bb65d7abb8c0b0d4c3d087e8e8815037535"
 
 [build]
 template = "custom"

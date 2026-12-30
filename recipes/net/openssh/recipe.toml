@@ -2,11 +2,9 @@
 description = "SSH and SFTP client: server and tools"
 
 [source]
-tar = "https://cdn.openbsd.org/pub/OpenBSD/OpenSSH/portable/openssh-10.5p1.tar.gz"
-blake3 = "60c9bdc9997dbd78d6011b4d52705fb9cd412104078020832c0f0154403615c1"
-patches = [
-    "redox.patch",
-]
+git = "https://github.com/OxAIde-OS/openssh-portable.git"
+branch = "oxaide-os"
+rev = "6b00b142270c16d479da9a9b2ef90efb29dc60e0"
 [build]
 template = "custom"
 dependencies = [
@@ -26,6 +24,8 @@ COOKBOOK_CONFIGURE_FLAGS+=(
     --disable-utmpx
 )
 export CFLAGS+=" -DSYSTEMD_NOTIFY=1"
+# a git checkout has arbitrary mtimes: the shipped configure must not look older than its m4 files
+touch "${COOKBOOK_SOURCE}/aclocal.m4" "${COOKBOOK_SOURCE}/configure" "${COOKBOOK_SOURCE}/config.h.in"
 cookbook_configure
 mv "${COOKBOOK_STAGE}"/usr/sbin/sshd "${COOKBOOK_STAGE}"/usr/bin/sshd
 rmdir "${COOKBOOK_STAGE}"/usr/sbin
