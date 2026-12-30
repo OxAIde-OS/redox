@@ -1,0 +1,30 @@
+--- a/src/gbm/backends/dri/gbm_dri.c	2026-12-29 18:15:43.785241633 -0600
++++ b/src/gbm/backends/dri/gbm_dri.c	2026-12-29 18:15:58.039496836 -0600
+@@ -1303,6 +1303,7 @@
+    struct gbm_dri_device *dri;
+    int ret;
+    bool force_sw;
++   bool no_render_node = false;
+ 
+    /*
+     * Since the DRI backend is built-in to the loader, the loader ABI version is
+@@ -1350,13 +1351,17 @@
+       /* A KMS-only file (the display file from the input scheme) cannot render: render on the render node. */
+       struct stat st;
+       if (fstat(fd, &st) == 0 &&
+-          !(S_ISCHR(st.st_mode) && major(st.st_rdev) == 226 && minor(st.st_rdev) >= 128))
++          !(S_ISCHR(st.st_mode) && major(st.st_rdev) == 226 && minor(st.st_rdev) >= 128)) {
+          dri->render_fd = open("/dev/dri/renderD128", O_RDWR | O_CLOEXEC);
++         /* No render node either (a software KMS display): a hardware driver on the display fd would leave
++          * libEGL calling queryCompatibleRenderOnlyDeviceFd, which does not exist: render in software. */
++         no_render_node = dri->render_fd < 0;
++      }
+       fprintf(stderr, "gbm(redox): fd %d -> render fd %d (errno %d)\n", fd, dri->render_fd, dri->render_fd < 0 ? errno : 0);
+    }
+ #endif
+ 
+-   force_sw = debug_get_bool_option("GBM_ALWAYS_SOFTWARE", false);
++   force_sw = debug_get_bool_option("GBM_ALWAYS_SOFTWARE", false) || no_render_node;
+    if (!force_sw) {
+       ret = dri_screen_create(dri);
+       if (ret)
